@@ -7,6 +7,7 @@ ALL_TESTS = [
     "tests/tcp/test_edge_cases.py",
     "tests/http/test_http11.py",
     "tests/http/test_sendfile.py",
+    "tests/http/test_ab_stress.py",
     "tests/tcp/test_bbr.py",
     "tests/tcp/test_hwclock.py",
     "tests/tcp/test_stress.py",

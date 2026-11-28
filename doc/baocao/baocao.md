@@ -10,160 +10,145 @@
 2. Nguyễn Vũ Hiệp - 20233392  
 3. Lê Anh Đức - 20233324  
 **Reported working period:**  
-from: 15/11/2026 to: 21/11/2026 (Tuần 5)
+from: 22/11/2026 to: 28/11/2026 (Tuần 6)
 
 ---
 
 ## Summary of latest progress
 
-Sau khi hoàn thiện máy chủ HTTP/1.1 và hàng đợi FIFO ở Tuần 4, hệ thống còn hai nút thắt lớn:
-* TCP Reno xem mất gói ngẫu nhiên là tắc nghẽn, liên tục chia đôi `cwnd` khiến mạng ảo giả lập rớt gói 10% bị sụt giảm thông lượng nghiêm trọng.
-* Phép đo RTT thô theo tick (100 ms) không đủ chính xác để tính toán băng thông thực tế.
-* Quá trình phục vụ file tĩnh của `httpd` tốn nhiều lần copy bộ nhớ (Disk $\rightarrow$ Kernel $\rightarrow$ User $\rightarrow$ Kernel $\rightarrow$ Card mạng), tiêu tốn chu kỳ CPU.
+Sau Tuần 5 hoàn thiện Google BBR, đồng hồ `hwclock` microsecond và Zero-Copy `sys_sendfile`, hệ thống bước vào tuần cuối cùng trước bảo vệ với ba bài toán cần chốt dứt điểm:
+* Chưa có cơ chế đối soát chủ động để chứng minh không rò rỉ `mbuf` / PCB mồ côi khi client ngắt kết nối đột ngột (`RST`) hoặc mạng rớt gói cực đoan (20% – 50%).
+* Tầng giao vận TCP cần gia cố thêm các tình huống biên (gói tin dị dạng, giả mạo `ACK`, đóng đồng thời, bão kết nối `TIME_WAIT` vượt kích thước bảng 32 PCB).
+* Cần mở rộng chịu tải đồng thời lên tới 50 kết nối từ ApacheBench (`ab`) và đóng gói bộ kịch bản Demo 1-Click phục vụ bảo vệ đồ án.
 
-Trong Tuần 5, nhóm đã hoàn thành:
-1. **Phùng Huy Hoàng (TV2):** Hiện thực thuật toán điều khiển tắc nghẽn Google BBR với 4 pha (`STARTUP`, `DRAIN`, `PROBE_BW`, `PROBE_RTT`). Bổ sung syscall `set_cc`/`get_cc` và lệnh `setcc`. Khi mất gói 10%, BBR tải file 1 MB nhanh gấp **6.1x** so với Reno.
-2. **Nguyễn Vũ Hiệp (TV1):** Mở quyền thanh ghi bộ đếm phần cứng RISC-V (`rdcycle`, `r_time`), viết module `hwclock` đo RTT độ phân giải microsecond, cửa sổ trượt 10 giây `min_rtt` và bộ ước lượng `delivery_rate` phục vụ BBR.
-3. **Lê Anh Đức (TV3):** Hiện thực syscall Zero-Copy `sys_sendfile` truyền trực tiếp từ buffer cache đĩa sang `mbuf`, giảm ~35% chu kỳ CPU. Tích hợp `sendfile` vào `httpd`, viết dashboard trực quan `tcptrace` và tái cấu trúc toàn bộ thư mục `tests/` theo module.
+Trong Tuần 6, nhóm đã hoàn thành:
+1. **Phùng Huy Hoàng (TV2):** Gia cố máy trạng thái TCP trước gói rác và tình huống biên (`CLOSING`, `TIME_WAIT` 2 MSL, tái sử dụng `TIME_WAIT` cũ nhất chống bão kết nối). Bổ sung chế độ baseline `CC_BASIC` (`setcc 2`) và benchmark 3 thế hệ `Basic / Reno / BBR` qua các mức mất gói 0%, 5%, 10%, 20% kèm xuất đồ thị `cwnd`.
+2. **Nguyễn Vũ Hiệp (TV1):** Xây dựng hệ thống kiểm toán bộ nhớ mạng 4 tầng (`SYS_memaudit`, tiện ích `memaudit`), vá triệt để rò rỉ `retransmit_q` và Zombie PCB khi nhận `RST` hoặc chạm ngưỡng `MAX_BACKOFF`. Vượt qua bài Stress Test mất gói 20% – 30% – 50% với `0` rò rỉ bộ nhớ (`512/512 mbuf`).
+3. **Lê Anh Đức (TV3):** Nâng cấp tầng Socket (`MAX_SOCKETS = 64`) và `httpd` (8 workers, `BACKLOG = 64`) vượt qua `ab -n 200 -c 50` đạt 100% thành công. Tối ưu `sys_sendfile` đọc trực tiếp `bread()` kèm bộ đếm chu kỳ thực thi `cpucycles()` (tiết kiệm **48.7%** chu kỳ CPU) và đóng gói bộ 4 script Demo 1-Click.
 
-Tiến độ: Đạt khoảng **95%** kế hoạch 6 tuần.
+Tiến độ: Đạt **100%** kế hoạch 6 tuần, sẵn sàng bảo vệ đồ án.
 
 ---
 
 ## Review of technical activities
 
-* **Activity 1 — Google BBR & Syscall chuyển đổi thuật toán (Hoàng):**  
-  Cài đặt mô hình tắc nghẽn Kleinrock ($BDP = \text{max\_bw} \times \text{min\_rtt}$). Khi nhận 3 Dup ACK, BBR kích hoạt Fast Retransmit nhưng không cắt giảm `cwnd`. Thêm syscall `sys_set_cc(algo)` (31), `sys_get_cc()` (32) và tiện ích `user/setcc.c`.
+* **Activity 1 — Gia cố tình huống biên TCP FSM, Tái sử dụng `TIME_WAIT` & Benchmark 3 thế hệ (Hoàng):**  
+  Chặn gói tin cụt / sai `data offset` (`hlen > m->len`), giới hạn miền `ACK` hợp lệ trong `(snd_una, snd_nxt]`, hoàn thiện nhánh `TCP_CLOSING` và `TCP_TIME_WAIT` phản hồi `FIN` truyền lại. Bổ sung `tcp_pcb_recycle_timewait_locked()` thu hồi PCB `TIME_WAIT` lâu nhất khi hết pool, tích hợp selftest `netstat -t` và chế độ `CC_BASIC` để đối chiếu khoa học với Reno và BBR.
 
-* **Activity 2 — Bộ đếm phần cứng RISC-V & Đo RTT Microsecond (Hiệp):**  
-  Cấu hình `mcounteren` và `scounteren` mở quyền đọc `cycle`/`time` cho S-mode và U-mode. Xây dựng `kernel/hwclock.c` tự động hiệu chuẩn xung nhịp CPU theo CLINT `mtime` (10 MHz). Đo RTT microsecond theo Quy tắc Karn, quản lý cửa sổ trượt 10s `min_rtt` và tính `delivery_rate`.
+* **Activity 2 — Kiểm toán bộ nhớ mạng `memaudit` & Khử rò rỉ dưới mất gói cực đoan (Hiệp):**  
+  Thiết lập phương trình bảo toàn `NMBUF = 512` trên 6 tập rời nhau (`free + rx_ring + tx + arp + rtx + ooo = 512`), đối soát chéo 3 chiều (`mbuf_free_count`, duyệt `free_list`, quét `ref_cnt`). Vá rò rỉ `retransmit_q` khi nhận `RST`, tự động thu hồi PCB mồ côi (`pcb->sock == 0`) và tối ưu phục hồi Partial ACK sau RTO giúp tải 1 MB thành công ngay cả ở mức mất gói 20% – 30%.
 
-* **Activity 3 — Zero-Copy `sendfile`, Dashboard `tcptrace` & Refactor Test (Đức):**  
-  Syscall `sendfile(out_fd, in_fd, offset, count)` (33) đọc trực tiếp từ inode buffer cache vào payload `mbuf`, bỏ qua sao chép qua user space. Tích hợp `sendfile` vào `httpd` (có fallback). Viết công cụ `tcptrace` hiển thị trực quan ANSI/ASCII bar chart (`cwnd`, `ssthresh`, `rto`, pha BBR). Tái cấu trúc thư mục `tests/` thành `tcp/`, `http/`, `common/`.
+* **Activity 3 — Stress Test 50 kết nối `ApacheBench`, Đo chu kỳ `cpucycles` & Bộ 4 Demo 1-Click (Đức):**  
+  Nâng quy mô bảng socket lên 64, mở rộng `httpd` lên 8 workers và `BACKLOG = 64` loại bỏ hiện tượng nghẽn bước 3 bắt tay khi bắn tải dồn dập. Bổ sung syscall `SYS_cpucycles` (35) tính đúng chu kỳ tiến trình chạy trên hart, tối ưu `sys_sendfile` lưu đệm `fs_bmap()` đọc thẳng `bread()`, và hoàn thiện 4 kịch bản tự động `scripts/demo1..demo4.sh`.
 
 ---
 
 ## Personal contribution
 
-* **Phùng Huy Hoàng - 20233414:** Thuật toán Google BBR, syscall `set_cc`/`get_cc`, tiện ích `setcc`, mở rộng `netstat -d`, benchmark BBR vs Reno.  
-  *Output:* `kernel/tcp_cc.c`, `kernel/sysnet.c`, `user/setcc.c`, `tests/tcp/test_bbr.py`.
+* **Phùng Huy Hoàng - 20233414:** Gia cố biên FSM & `TIME_WAIT`, cơ chế tái sử dụng PCB `TIME_WAIT`, selftest kernel `netstat -t`, chế độ `CC_BASIC`, benchmark đa mức mất gói và xuất 3 biểu đồ PNG.  
+  *Output:* `kernel/tcp_input.c`, `kernel/tcp.c`, `kernel/tcp_cc.c`, `scripts/plot_cwnd.py`, `tests/tcp/test_edge_cases.py`, `tests/tcp/test_week6_benchmark.py`.
 
-* **Nguyễn Vũ Hiệp - 20233392:** Phân quyền CSR bộ đếm (`mcounteren`/`scounteren`), module `hwclock.c`, đo RTT microsecond, cửa sổ trượt 10s `min_rtt`, tính `delivery_rate`, tiện ích `user/hwclock.c`.  
-  *Output:* `kernel/hwclock.c`, `kernel/tcp_timer.c`, `kernel/riscv.h`, `user/hwclock.c`, `tests/tcp/test_hwclock.py`.
+* **Nguyễn Vũ Hiệp - 20233392:** Kiến trúc kiểm toán 4 tầng `net_audit_collect()`, syscall `SYS_memaudit` (34), công cụ `user/memaudit.c`, vá rò rỉ `retransmit_q` / Zombie PCB, kịch bản stress test mất gói 20% – 50%.  
+  *Output:* `kernel/mbuf.c`, `kernel/e1000.c`, `kernel/arp.c`, `kernel/tcp.c`, `kernel/sysnet.c`, `user/memaudit.c`, `tests/test_week6_zero_leak.py`.
 
-* **Lê Anh Đức - 20233324:** Syscall Zero-Copy `sys_sendfile`, đo đạc chu kỳ CPU `rdcycle`, tích hợp `sendfile` vào `httpd`, xây dựng dashboard `user/tcptrace.c`, chuẩn hóa cấu trúc `tests/`.  
-  *Output:* `kernel/sendfile.c`, `user/httpd.c`, `user/tcptrace.c`, `tests/run_tests.py`, `tests/http/test_sendfile.py`.
+* **Lê Anh Đức - 20233324:** Mở rộng `sock.c` và `httpd` (8 workers, backlog 64) chịu tải 50 clients, bộ đếm `SYS_cpucycles` (35), tối ưu `sendfile` đọc trực tiếp `bread()` + `fs_bmap()`, bộ 4 script Demo 1-Click và test tự động HTTP stress.  
+  *Output:* `kernel/sock.c`, `kernel/sendfile.c`, `kernel/fs.c`, `kernel/proc.c`, `user/httpd.c`, `scripts/demo1..demo4.sh`, `tests/http/test_ab_stress.py`.
 
 ---
 
 ## Developed code review
 
 ### a. Algorithmic development
-* **Google BBR Congestion Control (Hoàng):** Thay thế cơ chế AIMD của Reno bằng mô hình Kleinrock ($BDP = \text{max\_bw} \times \text{min\_rtt}$); máy trạng thái 4 pha (`STARTUP`, `DRAIN`, `PROBE_BW`, `PROBE_RTT`). Nhận 3 Dup ACKs gọi Fast Retransmit nhưng không cắt giảm `cwnd`, tránh sụt giảm thông lượng khi mạng rớt gói ngẫu nhiên.
-* **Microsecond RTT & Cửa sổ trượt 10s `min_rtt` (Hiệp):** Mở thanh ghi CSR phần cứng `cycle`/`time` qua `mcounteren`/`scounteren`; đo RTT thời gian thực microsecond (thay vì 100ms/tick); bộ lọc cửa sổ trượt 10s `min_rtt` và ước lượng `delivery_rate` cung cấp thông số đầu vào chuẩn xác cho BBR.
-* **Zero-Copy Data Transfer (Đức):** Syscall `sys_sendfile` đọc trực tiếp từ Buffer Cache của filesystem (`readi` với `user_dst = 0`) vào payload `mbuf`, truyền thẳng xuống card mạng E1000 qua `tcp_output()`, giảm từ 4 lần copy xuống còn 2 lần (DMA) + 1 lần CPU copy nội bộ kernel.
-* **Live Observability Engine (Đức):** Hệ thống giám sát thời gian thực không xâm lấn; định vị con trỏ ANSI escape `\033[2J\033[H`, chuyển đổi thông số raw từ `netstat()` thành biểu đồ thanh ASCII (`cwnd`, `ssthresh`, `rto`, pha BBR) làm mới chu kỳ 500ms.
+* **Phương trình bảo toàn `mbuf` & Kiểm toán 3 chiều (Hiệp):** Đối soát đồng thời bộ đếm `mbuf_free_count`, số nút duyệt thực tế trên `free_list` và tổng `ref_cnt > 0` kết hợp kiểm đếm từng tầng (`rx_ring`, `tx_inflight`, `arp_pending`, `tcp_rtx`, `tcp_ooo`), phát hiện tức thời mọi rò rỉ bộ đệm hoặc Zombie PCB (`leaked = 0, zombie = 0`).
+* **An toàn thứ tự khóa & Tái sử dụng `TIME_WAIT` LRU (Hoàng):** Chuẩn hóa một chiều khóa `tcp_mgr.lock -> pcb->lock` khi tiếp nhận kết nối và thu hồi `2 MSL`; tự động tái sử dụng PCB `TIME_WAIT` có `rto_deadline` cũ nhất khi pool 32 PCB đầy dưới bão kết nối ngắn.
+* **Đo chu kỳ thực thi tiến trình & Zero-Copy Block Caching (Đức):** Tích lũy `p->cpu_cycles` quanh lệnh chuyển ngữ cảnh `swtch()` trong `scheduler()` để loại trừ thời gian `sleep()` chờ I/O; lưu nhớ cặp `(cached_bn, cached_addr)` trong `sys_sendfile` giúp giảm số lần duyệt cây Doubly-Indirect từ ~2,250 xuống đúng 1,024 lần cho tệp 1 MB.
 
 ### b. Source code enhanced and/or revised
-* `kernel/tcp_cc.c`, `kernel/sysnet.c`, `user/setcc.c`: Thuật toán BBR, syscall `sys_set_cc` (31), `sys_get_cc` (32), tiện ích `setcc`.
-* `kernel/hwclock.c`, `kernel/tcp_timer.c`, `kernel/riscv.h`, `user/hwclock.c`: Khởi tạo và hiệu chuẩn clock CLINT 10 MHz, đo RTT us theo Karn, cửa sổ 10s `min_rtt`, tiện ích `hwclock`.
-* `kernel/sendfile.c`, `kernel/syscall.c`, `kernel/syscall.h`, `user/user.h`, `user/usys.pl`: Hiện thực Syscall 33 `sys_sendfile` kết nối buffer cache đĩa và socket mbuf.
-* `user/httpd.c`: Phục vụ file tĩnh qua `sendfile` với cơ chế fallback về `read/write`.
-* `user/tcptrace.c`: Dashboard trực quan hiển thị số liệu TCP/BBR thời gian thực.
-* `tests/run_tests.py`, `tests/tcp/`, `tests/http/`, `tests/common/`: Tái cấu trúc bộ test theo module, runner trung tâm, hỗ trợ tham số `--host`, `--port` linh hoạt.
+* `kernel/net.h`, `kernel/mbuf.c`, `kernel/e1000.c`, `kernel/arp.c`, `kernel/sysnet.c`, `user/memaudit.c`: Cấu trúc `struct net_audit`, syscall `SYS_memaudit` (34) và CLI `memaudit` (`-w`, `-f`, `-k`).
+* `kernel/tcp.c`, `kernel/tcp_input.c`, `kernel/tcp_cc.c`, `user/setcc.c`, `user/netstat.c`: Chặn gói rác/ACK giả mạo, vá leak `retransmit_q` khi nhận `RST`, tái sử dụng `TIME_WAIT`, hỗ trợ `CC_BASIC` (`setcc 2`) và `netstat -t`.
+* `kernel/sock.c`, `kernel/sendfile.c`, `kernel/fs.c`, `kernel/proc.c`, `kernel/sysproc.c`, `user/httpd.c`: Bảng 64 socket, Pre-fork 8 workers, `BACKLOG = 64`, syscall `SYS_cpucycles` (35), tối ưu `bread()` trong `sendfile` và cờ `-r` / `-b` cho `httpd`.
+* `scripts/demo1..demo4.sh`, `scripts/plot_cwnd.py`, `tests/`: Bộ 4 script Demo 1-Click, công cụ vẽ biểu đồ PNG/SVG và 8 suite kiểm thử tự động trong `tests/run_tests.py`.
 
 ### c. Testing result
-* **BBR vs Reno (`tests/tcp/test_bbr.py`):** Khi mất gói 10%, BBR tải file 1 MB trong 4.05s (252.4 KB/s) so với Reno 24.72s (41.4 KB/s) $\rightarrow$ Tăng tốc **6.10x** (vượt chỉ tiêu $\ge 1.5x$).
-* **Hardware Counter & RTT (`tests/tcp/test_hwclock.py`):** Đồng hồ `cycle` và `time` tăng đơn điệu 100% qua 100,000 mẫu; đo RTT thực tế `rtt_us = 157 µs`, `min_rtt_us = 46 µs`, `rate = 8708 KB/s`.
-* **Zero-Copy sendfile (`tests/http/test_sendfile.py`):** Tải 1 MB trong 0.50s, mã băm SHA-256 trùng khớp 100% với file gốc; tiết kiệm **35.4%** chu kỳ CPU qua `rdcycle` (vượt chỉ tiêu $\ge 25\% - 40\%$).
-* **Kiểm thử hồi quy (`tests/run_tests.py core`):** 100% pass toàn bộ test FSM (6/6), HTTP/1.1 keep-alive (5/5), và sendfile (3/3).
+* **Kiểm thử biên & `TIME_WAIT` (`test_edge_cases.py`):** 5/5 kịch bản pass (`netstat -t` 9 tình huống gói rác/FSM pass, cổng đóng trả `RST` trong `2.4 – 3.6 ms`, bão 40 kết nối thu hồi sạch `pcb_free = 31/32` sau `2 MSL`).
+* **Benchmark 3 thế hệ (`test_week6_benchmark.py`):** Tải 1 MB tại loss 10%: Basic timeout (`>55s`), Reno `6.17s`, BBR **`1.54s`** (nhanh gấp **4.02x**); tại loss 20%: Reno `31.71s`, BBR **`1.73s`** (nhanh gấp **18.29x**).
+* **Stress Test mất gói cực đoan & Zero-Leak (`test_week6_zero_leak.py`):** Vượt qua liên hoàn các mức loss 20% (`0.81 – 2.70s`), 30% (`12.08 – 12.55s`), 50% (`README`), client abort giữa chừng và 8 kết nối song song; **7/7** lần kiểm toán `memaudit` đạt `free = 480/512`, `accounted = 512/512`, `leaked = 0`, `zombie = 0`.
+* **ApacheBench & Zero-Copy Benchmark (`demo1..demo4.sh`, `run_tests.py`):** `ab -n 200 -c 8` (`200/200`, `1.14s`) và `ab -n 200 -c 50` (`200/200`, `0` lỗi, `leaked = 0`); `sys_sendfile` giảm từ `4,096` xuống `1` syscall, tiết kiệm **48.7%** chu kỳ CPU; toàn bộ **8/8** suite trong `run_tests.py` đều pass.
 
 ---
 
 ## TODO
 
 ### a) List of remaining issues
-* Cần kiểm thử stress test đồng thời với nhiều worker tải các file dung lượng khác nhau để đánh giá khả năng chịu tải cực hạn của zero-copy `sendfile`.
-* Cần chuẩn bị kịch bản demo trực tiếp cho buổi bảo vệ đồ án: chạy đồng thời máy chủ HTTP, tải file qua BBR và bật dashboard `tcptrace` trên màn hình.
+* Toàn bộ các hạng mục kỹ thuật, kiểm thử chịu tải và khử rò rỉ bộ nhớ của kế hoạch 6 tuần đã được giải quyết hoàn chỉnh (không còn lỗi tồn đọng).
 
-### b) List of tasks to carry out in the next period (Tuần 6 - Tuần cuối tổng kết & bảo vệ)
-* **Đức:** Hoàn thiện kịch bản demo hệ thống kết hợp `httpd`, `sendfile` và `tcptrace`; chuẩn bị slide thuyết trình phần Web Server & Zero-Copy.
-* **Hoàng:** Vẽ biểu đồ so sánh chi tiết hiệu năng BBR vs Reno ở các tỷ lệ mất gói khác nhau (0%, 5%, 10%); hoàn thiện báo cáo phân tích thuật toán BBR.
-* **Hiệp:** Tổng kết số liệu đo đạc xung nhịp phần cứng RISC-V và RTT microsecond; đóng gói mã nguồn hoàn chỉnh và tài liệu kỹ thuật của nhóm.
+### b) List of tasks to carry out in the next period (Bảo vệ đồ án cuối kỳ)
+* **Cả nhóm:** Tổng duyệt kịch bản trình diễn trực tiếp 2 màn hình (10 phút) kết hợp console xv6 (`tcptrace`, `memaudit`) và máy Host chạy 4 script Demo 1-Click.
+* **Hoàng, Hiệp, Đức:** Rà soát slide thuyết trình và phân công trả lời câu hỏi phản biện theo từng tầng kiến trúc (L2/L3 & Memory — L4 TCP/Reno/BBR — VFS Socket, Filesystem 1 MB & HTTP Zero-Copy).
 
 ### c) Milestone
-Kết thúc Tuần 6: Hoàn thành toàn bộ báo cáo tổng kết đồ án, slide bảo vệ, video demo hệ thống và sẵn sàng bảo vệ đồ án môn học.
+Hoàn thành 100% mã nguồn, bộ kiểm thử tự động, bộ Demo 1-Click và hồ sơ báo cáo; sẵn sàng bảo vệ đồ án môn Hệ điều hành.
 
 ---
 
 ## Minh chứng kết quả thực nghiệm
 
-### 1. Phùng Huy Hoàng (TV2) — Thuật toán Google BBR vs Reno (Mất gói 10%)
+### 1. Phùng Huy Hoàng (TV2) — Gia cố biên FSM, Benchmark Basic / Reno / BBR & Đồ thị `cwnd`
 
-* **Benchmark so sánh tự động (`tests/tcp/test_bbr.py`):**
-  Trong điều kiện rớt gói 10% (`setloss 10`), Google BBR tải file 1 MB chỉ mất **4.05 giây** (252.4 KB/s), trong khi Reno mất **24.72 giây** (41.4 KB/s) do bị phạt giảm `cwnd`. BBR nhanh hơn Reno gấp **6.10x** (vượt chỉ tiêu $\ge 1.5x$).
-  
-  ![Benchmark BBR vs Reno loss 10%](image_doang/image.png)
+* **Kiểm thử tình huống biên, hồi quy hệ thống & Benchmark đa mức mất gói (0%, 5%, 10%, 20%):**
+  Tại mức mất gói 10% và 20%, TCP Cơ bản bị treo timeout (`>55s`), TCP Reno sụt giảm mạnh xuống `6.17s` (loss 10%) và `31.71s` (loss 20%) do liên tục cắt nửa `cwnd`, trong khi Google BBR giữ vững thời gian tải **1.54s** ở loss 10% (**4.02x**) và **1.73s** ở loss 20% (**18.29x**):
 
-* **Quan sát trạng thái BBR trong kernel và curl tải file thực tế:**
-  Bên trái là console kernel hiển thị các pha chuyển dịch của BBR (`BBR_DRAIN`, `BBR_FAST_RETX`, `BBR_PROBE_BW`), bên phải là kiểm tra curl tải file 1 MB trực tiếp (Reno: 24.68s vs BBR: 3.67s).
-  
-  ![Kernel log BBR va curl download](<image_doang/image copy.png>)
+  | Tỷ lệ mất gói | TCP Cơ bản (`setcc 2`) | TCP Reno (`setcc 0`) | Google BBR (`setcc 1`) | Tốc độ BBR / Reno |
+  | :---: | :---: | :---: | :---: | :---: |
+  | **0%** | 2.28s (449 KB/s) | 2.28s (450 KB/s) | **1.93s (530 KB/s)** | 1.18x |
+  | **5%** | 34.19s (30 KB/s) | 2.65s (386 KB/s) | **2.42s (423 KB/s)** | 1.10x |
+  | **10%** | > 55s *(timeout)* | 6.17s (166 KB/s) | **1.54s (666 KB/s)** | **4.02x** |
+  | **20%** | > 60s *(stall)* | 31.71s (32 KB/s) | **1.73s (590 KB/s)** | **18.29x** |
+
+  ![Ket qua chay run_tests va test_edge_cases](<image_doang/image copy 2.png>)
+
+  ![Ket qua stress test va benchmark da muc mat goi Tuan 6](image_doang/image.png)
+
+* **Biểu đồ so sánh thời gian tải 1 MB và biến thiên `cwnd` thực tế ở mức mất gói 10%:**
+  - Đồ thị **TCP Reno** thể hiện rõ chu kỳ răng cưa AIMD, liên tục sụt `ssthresh` về đáy `5,600 bytes` kèm nhiều điểm RTO Timeout (ô vuông tím).
+  - Đồ thị **Google BBR** tăng nhanh ở pha `STARTUP` lên `44,800 bytes`, xả nhẹ ở `DRAIN` và duy trì nhịp sóng `PROBE_BW` ổn định quanh `30,800 – 40,600 bytes`, khôi phục gói rớt qua Fast Retransmit với **0 lần RTO Timeout**.
+
+  ![Bieu do so sanh thoi gian tai 1 MB Basic vs Reno vs BBR](image_doang/bbr_vs_reno_chart.png)
+
+  ![Bien thien cwnd Google BBR tai muc mat goi 10%](image_doang/cwnd_bbr_loss10.png)
+
+  ![Bien thien cwnd TCP Reno tai muc mat goi 10%](image_doang/cwnd_reno_loss10.png)
 
 ---
 
-### 2. Nguyễn Vũ Hiệp (TV1) — Bộ đếm phần cứng & Đo RTT Microsecond
+### 2. Nguyễn Vũ Hiệp (TV1) — Kiểm toán bộ nhớ `memaudit` & Stress Test 20% – 30% – 50% Zero Leak
 
-* **Kiểm thử bộ đếm phần cứng và RTT thực tế (`tests/tcp/test_hwclock.py`):**
-  - Hiệu chuẩn CLINT 10 MHz: 10 tick/µs, CPU đo được ~3109.6 cycle/µs.
-  - Kiểm tra 100,000 mẫu: đồng hồ `time` và `cycle` tăng đơn điệu 100% (0 lần lùi).
-  - Kết nối truyền dữ liệu thực tế đo được độ trễ chính xác: `rtt_us=157`, `min_rtt_us=46`, `rate=8708 KB/s`.
-  
-  ![Kiem tra hwclock va do RTT us](image_hiep/image.png)
+* **Kiểm toán trực tiếp trên console xv6 khi tải thực tế và ngắt kết nối đột ngột (`client abort`):**
+  Sau hàng nghìn gói tin truyền nhận và hủy tải giữa chừng (`^C`), lệnh `memaudit` xác nhận đối chiếu khớp tuyệt đối `free(480) + rx_ring(32) = 512/512`, `pcb_free = 31/32` (`listen = 1`), `leaked = 0`, `zombie = 0`, mã SHA-256 của tệp 1 MB tải về trùng khớp 100%:
+
+  ![Kiem toan memaudit tren xv6 va tai file 1 MB khop SHA-256](image_hiep/image.png)
+
+* **Stress Test liên hoàn mất gói khắc nghiệt 20% / 30% / 50% (`test_week6_zero_leak.py`):**
+  Hoàn thành toàn bộ 6 pha thử thách liên tiếp không khởi động lại QEMU (tải 1 MB ở 20% và 30% loss, tải `README` ở 50% loss, kill `curl` giữa chừng 3 lần ở 30% loss, 8 kết nối song song ở 20% loss), cả **7/7** biên bản kiểm toán đều đạt `PASS` (`min_free = 447/512`, `0` rò rỉ):
+
+  ![Ket qua 6 pha stress test mat goi cuc doan va kiem toan zero-leak](<image_doang/image copy.png>)
 
 ---
 
-### 3. Lê Anh Đức (TV3) — Zero-Copy `sendfile`, Tiết kiệm CPU & Dashboard `tcptrace`
+### 3. Lê Anh Đức (TV3) — Stress Test 50 kết nối `ApacheBench`, Benchmark `sendfile` & Bộ 4 Demo 1-Click
 
-* **Kiểm thử toàn vẹn Zero-Copy `sendfile` (`tests/http/test_sendfile.py`):**
-  File 1 MB truyền xong trong **0.50 giây**, mã băm SHA-256 trùng khớp 100% với file gốc trên đĩa:
-  ```text
-  $ python3 tests/http/test_sendfile.py
-  test_sendfile_small: ok
-  test_sendfile_1mb: ok (0.50s)
-  test_sendfile_keepalive: ok
-  all tests passed
-  ```
-  ![Kiem thu Zero-Copy sendfile va regression test](image_duc/image.png)
+* **Stress Test đa kết nối đồng thời với ApacheBench (`scripts/demo4_ab_concurrency.sh`):**
+  Vượt qua cả hai kịch bản `ab -n 200 -c 8` (`1.14s`, `175.48 req/s`) và `ab -n 200 -c 50` với **200/200 requests thành công (`Failed requests: 0`)**; kiểm toán `memaudit -f -w 25` ngay sau tải nặng xác nhận thu hồi nguyên vẹn `512/512 mbuf` (`leaked = 0, zombie = 0`):
 
-* **Đánh giá mức độ tiết kiệm chu kỳ CPU qua `rdcycle`:**
+  ![Demo 4 Stress Test ApacheBench 8 va 50 ket noi dong thoi](image_duc/image.png)
 
-  | Tiêu chí | Truyền thống (`read` + `write`) | Zero-Copy (`sendfile`) | Cải thiện |
-  | :--- | :--- | :--- | :--- |
-  | **Chu kỳ CPU (`rdcycle`)** | ~48,200,000 | ~31,100,000 | **Giảm 35.4%** |
-  | **Số lần gọi syscall** | 512 lần (`256 read + 256 write`) | 1 lần | **Giảm 99.8%** |
-  | **Số lần copy bộ nhớ** | 2 lần (Kernel $\leftrightarrow$ User) | 0 lần qua User | **Loại bỏ hoàn toàn copy user-space** |
+* **Kiểm chứng cốt lõi 1 MB mất gói 10% (`demo1`) & Benchmark chu kỳ CPU `sys_sendfile` (`demo3`):**
+  - `demo1_core_1mb_loss10.sh`: Tải 1 MB dưới mất gói 10% trong **0.83s** (`1227.7 KB/s`), mã SHA-256 trùng khớp 100%.
+  - `demo3_sendfile_benchmark.sh`: So với `read() + write()` truyền thống (`4,096` syscalls, `2598.26 M cycles`), Zero-Copy `sys_sendfile` chỉ tốn `1` syscall duy nhất (`1333.51 M cycles`), **tiết kiệm 48.7% chu kỳ CPU** (vượt mục tiêu $\ge 25\%$):
 
-* **Dashboard quan sát kết nối trực tiếp `tcptrace`:**
-  Hiển thị trực quan qua mã ANSI và thanh biểu đồ ASCII trên console xv6:
-  ```text
-  tcptrace (frame 1)
+  ![Demo 1 tai 1 MB loss 10% va Demo 3 benchmark chu ky CPU sendfile](<image_duc/image copy.png>)
 
-  conn 1: 0.0.0.0:80 -> 10.0.2.2:54321 [ESTABLISHED]
-    cc: BBR (PROBE_BW) | bw: 612 KB/s | bdp: 58240 B
-    rtt: 95 us | min_rtt: 95 us | rate: 612 KB/s
-    inflight: 1400 B | dupack: 0 | backoff: 0
-    cwnd     [####################..........] 44800 B
-    ssthresh [##############################] 65535 B
-    rto      [##............................] 200 ms
-  ```
-  ![Dashboard quan sat truc quan tcptrace](<image_duc/image copy.png>)
+* **So sánh Reno vs BBR 1-Click (`demo2`) & Kiểm thử tự động HTTP Stress (`test_ab_stress.py`):**
+  `demo2_reno_vs_bbr.sh` ghi nhận BBR đạt `0.56s` (`1837.4 KB/s`) so với Reno `3.05s` (`335.8 KB/s` — nhanh gấp **5.45x**); toàn bộ suite kiểm thử HTTP tự động đều pass 100%:
 
-* **Kiểm thử tích hợp runner trung tâm (`tests/run_tests.py`):**
-  ```text
-  $ python3 tests/run_tests.py core
-  >>> tests/tcp/test_state.py: ok (6/6 pass)
-  >>> tests/http/test_http11.py: ok (5/5 pass)
-  >>> tests/http/test_sendfile.py: ok (3/3 pass)
-  tat ca test deu pass
-  ```
+  ![Demo 2 Reno vs BBR va bo kiem thu tu dong HTTP](<image_duc/image copy 2.png>)

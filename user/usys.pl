@@ -55,3 +55,4 @@ entry("set_cc");
 entry("get_cc");
 entry("sendfile");
 entry("memaudit");
+entry("cpucycles");

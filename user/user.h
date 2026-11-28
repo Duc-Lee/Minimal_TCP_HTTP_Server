@@ -120,6 +120,7 @@ int set_cc(int algo);
 int get_cc(void);
 int sendfile(int out_fd, int in_fd, uint64 offset, int count);
 int memaudit(void *buf, int flags);
+uint64 cpucycles(void);
 
 // tuan 6 (TV1): bien ban kiem toan bo nho mang, dong bo voi kernel/net.h
 #ifndef _STRUCT_NET_AUDIT_

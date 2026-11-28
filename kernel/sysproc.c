@@ -110,3 +110,14 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+
+// tong so chu ky cpu thuc thi tren hart cua tien trinh hien tai (loai tru luc sleep)
+uint64
+sys_cpucycles(void)
+{
+  struct proc *p = myproc();
+  push_off();
+  uint64 total = p->cpu_cycles + (r_cycle() - p->run_start);
+  pop_off();
+  return total;
+}

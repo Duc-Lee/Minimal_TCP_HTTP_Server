@@ -145,6 +145,8 @@ found:
   memset(&p->context, 0, sizeof(p->context));
   p->context.ra = (uint64)forkret;
   p->context.sp = p->kstack + PGSIZE;
+  p->cpu_cycles = 0;
+  p->run_start = 0;
 
   return p;
 }
@@ -167,6 +169,8 @@ freeproc(struct proc *p)
   p->chan = 0;
   p->killed = 0;
   p->xstate = 0;
+  p->cpu_cycles = 0;
+  p->run_start = 0;
   p->state = UNUSED;
 }
 
@@ -450,7 +454,9 @@ scheduler(void)
         // before jumping back to us.
         p->state = RUNNING;
         c->proc = p;
+        p->run_start = r_cycle();
         swtch(&c->context, &p->context);
+        p->cpu_cycles += r_cycle() - p->run_start;
 
         // Don't re-enable interrupts on release.
         mycpu()->intena = 0;

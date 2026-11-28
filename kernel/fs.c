@@ -500,6 +500,13 @@ bmap(struct inode *ip, uint bn)
   panic("bmap: out of range");
 }
 
+// anh xa so thu tu block logic sang dia chi block vat ly tren dia (can giu ilock)
+uint
+fs_bmap(struct inode *ip, uint bn)
+{
+  return bmap(ip, bn);
+}
+
 // Truncate inode (discard contents).
 // Caller must hold ip->lock.
 void

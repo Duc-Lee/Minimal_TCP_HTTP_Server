@@ -11,7 +11,7 @@
 #include "proc.h"
 #include "net.h"
 
-#define MAX_SOCKETS 32
+#define MAX_SOCKETS 64
 
 static struct {
   struct spinlock lock;

@@ -6,14 +6,17 @@
 #include "user/user.h"
 
 #define HTTP_PORT         80
-#define NWORKERS          4
-#define BACKLOG           16
+#define NWORKERS          8
+#define BACKLOG           64
 #define REQ_BUF_SIZE      2048
+#define FILE_BUF_SIZE     512
 #define MAX_REQ_PER_CONN  16
 
 // bo dem nhan request va doc file trong vung BSS de tranh tran user stack 4KB
 static char req_buf[REQ_BUF_SIZE];
-static char file_buf[4096];
+static char file_buf[FILE_BUF_SIZE];
+static int force_rw = 0;
+static int bench_log = 0;
 
 // tim chuoi con khong phan biet hoa thuong
 static const char *
@@ -242,16 +245,29 @@ handle_http_client(int client_fd)
     // gui toan bo header trong mot lan write duy nhat
     write(client_fd, hdr, hlen);
 
-    // truyen noi dung file: uu tien dung zero-copy sendfile
+    // truyen noi dung file: mac dinh dung zero-copy sendfile, hoac read/write khi bat -r
     if (!is_head) {
-      int sent = sendfile(client_fd, file_fd, 0, st.size);
-      if (sent < 0) {
-        // neu sendfile loi thi fallback ve doc ghi truyen thong
+      uint64 cyc_start = bench_log ? cpucycles() : 0;
+      int n_syscalls = 0;
+      int used_sendfile = 0;
+
+      if (!force_rw) {
+        int sent = sendfile(client_fd, file_fd, 0, st.size);
+        if (sent >= 0) {
+          used_sendfile = 1;
+          n_syscalls = 1;
+        }
+      }
+
+      if (!used_sendfile) {
+        // doc tung khoi tu dia len user-space roi ghi xuong socket
         int bytes_read;
         while ((bytes_read = read(file_fd, file_buf, sizeof(file_buf))) > 0) {
+          n_syscalls++;
           int bytes_sent = 0;
           while (bytes_sent < bytes_read) {
             int w = write(client_fd, file_buf + bytes_sent, bytes_read - bytes_sent);
+            n_syscalls++;
             if (w <= 0)
               break;
             bytes_sent += w;
@@ -259,6 +275,13 @@ handle_http_client(int client_fd)
           if (bytes_sent < bytes_read)
             break;
         }
+      }
+
+      if (bench_log && st.size > 0) {
+        uint64 cyc_used = cpucycles() - cyc_start;
+        printf("[bench] mode=%s file=%s bytes=%d syscalls=%d cycles=%lu\n",
+               used_sendfile ? "sendfile" : "readwrite",
+               path, (int)st.size, n_syscalls, cyc_used);
       }
     }
 
@@ -284,8 +307,17 @@ int
 main(int argc, char *argv[])
 {
   int port = HTTP_PORT;
-  if (argc > 1)
-    port = atoi(argv[1]);
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "-r") == 0) {
+      force_rw = 1;
+    } else if (strcmp(argv[i], "-b") == 0) {
+      bench_log = 1;
+    } else {
+      int p = atoi(argv[i]);
+      if (p > 0)
+        port = p;
+    }
+  }
 
   printf("httpd: port %d\n", port);
 

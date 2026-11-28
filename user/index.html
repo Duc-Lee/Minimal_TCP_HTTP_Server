@@ -42,9 +42,9 @@
   <h1>xv6-riscv HTTP/1.1 Server</h1>
   <div class="box">
     <p><strong>He dieu hanh:</strong> xv6-riscv (64-bit)</p>
-    <p><strong>Kien truc Web Server:</strong> Pre-fork Worker Pool (4 Workers)</p>
+    <p><strong>Kien truc Web Server:</strong> Pre-fork Worker Pool (8 Workers) &amp; Zero-Copy sendfile</p>
     <p><strong>Giao thuc:</strong> HTTP/1.1, ho tro Connection: keep-alive &amp; Content-Length</p>
-    <p><strong>Kiem soat tac nghen:</strong> TCP Reno (RFC 5681) &amp; Window Scale (RFC 7323)</p>
+    <p><strong>Kiem soat tac nghen:</strong> Google BBR, TCP Reno (RFC 5681) &amp; Window Scale (RFC 7323)</p>
   </div>
   <h3>Tai nguyen san co tren he thong file:</h3>
   <ul>
