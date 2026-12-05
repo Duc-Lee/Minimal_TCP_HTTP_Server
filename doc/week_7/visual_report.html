@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Overlay Comparison at 10% Loss: Basic vs TCP Reno vs Google BBR (Week 7)</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --line:#334155; --txt:#e2e8f0; --muted:#94a3b8; --acc:#38bdf8; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--txt); padding:20px; }
+  h1 { margin:0 0 6px; font-size:20px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:16px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; margin-bottom:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .card .ttl { font-size:13px; font-weight:700; display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+  .dot { width:10px; height:10px; border-radius:50%; display:inline-block; }
+  .stat { display:flex; justify-content:space-between; font-size:12px; margin:3px 0; color:var(--muted); }
+  .stat b { color:var(--txt); }
+  .toolbar { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:14px; font-size:13px; }
+  label { display:inline-flex; align-items:center; gap:5px; cursor:pointer; }
+  select, button { background:#0f172a; color:var(--txt); border:1px solid var(--line); border-radius:6px; padding:5px 10px; cursor:pointer; font-size:12px; }
+  button:hover { border-color:var(--acc); }
+  .chart-box { position:relative; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:16px; }
+  canvas { width:100%; height:440px; display:block; cursor:crosshair; }
+  #tooltip { position:fixed; pointer-events:none; background:rgba(15,23,42,0.95); border:1px solid var(--acc); border-radius:8px; padding:8px 10px; font-size:12px; display:none; z-index:99; max-width:300px; box-shadow:0 6px 20px rgba(0,0,0,0.45); }
+  .legend-phases { display:flex; gap:12px; flex-wrap:wrap; font-size:11px; color:var(--muted); margin-top:8px; }
+  .sw { display:inline-block; width:12px; height:10px; border-radius:2px; vertical-align:middle; margin-right:4px; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th, td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:left; }
+  th { color:var(--acc); position:sticky; top:0; background:var(--card); }
+  .tbl-wrap { max-height:260px; overflow:auto; border:1px solid var(--line); border-radius:8px; }
+</style>
+</head>
+<body>
+  <h1>Overlay Comparison at 10% Loss: Basic vs TCP Reno vs Google BBR (Week 7)</h1>
+  <div class="sub">Tuong tac: Cuon chuot de Zoom, keo chuot de Pan, re chuot de xem chi tiet cwnd / ssthresh / RTT / Delivery Rate / BBR Phase</div>
+
+  <div class="grid" id="cards"></div>
+
+  <div class="toolbar">
+    <div id="seriesToggles" style="display:flex;gap:12px;flex-wrap:wrap;"></div>
+    <label><input type="checkbox" id="chkSsthresh" checked> Hien ssthresh</label>
+    <label><input type="checkbox" id="chkPhases" checked> To pha BBR</label>
+    <span>Truc X:
+      <select id="xMode">
+        <option value="time">Thoi gian (s)</option>
+        <option value="progress">Tien do (%)</option>
+        <option value="idx">Event Index</option>
+      </select>
+    </span>
+    <span>Chi so phu:
+      <select id="subMetric">
+        <option value="kbps">Delivery Rate (KB/s)</option>
+        <option value="rtt">RTT (us)</option>
+      </select>
+    </span>
+    <button id="btnReset">Reset Zoom</button>
+  </div>
+
+  <div class="chart-box">
+    <canvas id="chart"></canvas>
+    <div class="legend-phases">
+      <span><i class="sw" style="background:#dcfce7"></i>BBR STARTUP</span>
+      <span><i class="sw" style="background:#fef3c7"></i>BBR DRAIN</span>
+      <span><i class="sw" style="background:#dbeafe"></i>BBR PROBE_BW</span>
+      <span><i class="sw" style="background:#f3e8ff"></i>BBR PROBE_RTT</span>
+      <span><i class="sw" style="background:#ef4444;border-radius:50%"></i>Fast Retransmit</span>
+      <span><i class="sw" style="background:#a855f7"></i>RTO Timeout</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="ttl">Nhat ky Su kien Kernel / Trace (Loc nhanh)
+      <select id="evFilter" style="margin-left:auto">
+        <option value="ALL">Tat ca su kien</option>
+        <option value="LOSS">Chi FastRetx &amp; Timeout</option>
+        <option value="PHASE">Chi doi pha BBR</option>
+      </select>
+    </div>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Series</th><th>#</th><th>Time (s)</th><th>Event</th><th>Phase</th><th>cwnd (B / MSS)</th><th>ssthresh</th><th>RTT (us)</th><th>Rate (KB/s)</th></tr></thead>
+        <tbody id="evBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="tooltip"></div>
+
+<script>
+const SERIES = [{"label": "Basic (Fixed 16 MSS)", "color": "#6b7280", "cc_algo": "Basic", "is_bbr": false, "duration_s": 20.084, "avg_kbps": 27.0, "avg_rtt_ms": 1874.89, "min_rtt_ms": 0.36, "max_cwnd": 22400, "fr_count": 0, "to_count": 14, "has_seconds": true, "x_sec": [0.0, 0.1862, 0.3892, 0.5917, 0.9953, 2.0008, 4.0092, 6.0178, 8.0272, 10.037, 12.0472, 14.0558, 16.0645, 18.0736, 20.0837], "cwnds": [22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400], "ssthreshs": [65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535], "rtt_us": [0, 0, 362, 124684, 315217, 699611, 1603660, 1603660, 5019274, 7014806, 386, 386, 386, 5993746, 1997347], "kbps": [0, 0, 3776, 31, 32, 27, 13, 13, 2, 2, 3541, 3541, 3541, 1, 3], "events": ["INIT", "BASIC_TIMEOUT", "BASIC_TIMEOUT", "BASIC_TIMEOUT", "BASIC_TIMEOUT", "BASIC_TIMEOUT", "BASIC_TIMEOUT", "BASIC_TIMEOUT", "BASIC_TIMEOUT", "BASIC_TIMEOUT", "BASIC_TIMEOUT", "BASIC_TIMEOUT", "BASIC_TIMEOUT", "BASIC_TIMEOUT", "BASIC_TIMEOUT"], "phases": [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null]}, {"label": "TCP Reno (RFC 5681)", "color": "#ff7f0e", "cc_algo": "Reno", "is_bbr": false, "duration_s": 4.054, "avg_kbps": 2561.0, "avg_rtt_ms": 21.35, "min_rtt_ms": 0.16, "max_cwnd": 26600, "fr_count": 45, "to_count": 13, "has_seconds": true, "x_sec": [0.0, 0.0034, 0.0134, 0.0186, 0.0296, 0.0325, 0.034, 0.0483, 0.0658, 0.0847, 0.0874, 0.0902, 0.0918, 0.1037, 0.1066, 0.1081, 0.1156, 0.1292, 0.1443, 0.1592, 0.1909, 0.1939, 0.1965, 0.198, 0.2096, 0.2205, 0.3876, 0.3951, 0.397, 0.4007, 0.4045, 0.4097, 0.4135, 0.4181, 0.4219, 0.4257, 0.4309, 0.4347, 0.4387, 0.4618, 0.4646, 0.4661, 0.4789, 0.4818, 0.4833, 0.499, 0.5167, 0.5353, 0.5379, 0.54, 0.5413, 0.555, 0.5666, 0.5837, 0.6014, 0.6279, 0.6408, 0.6437, 0.6461, 0.6475, 0.656, 0.6697, 0.6918, 0.6932, 0.6944, 0.6957, 0.697, 0.6977, 0.7062, 0.7204, 0.7232, 0.7258, 0.7265, 0.7353, 0.7461, 0.7675, 0.7691, 0.7705, 0.7712, 0.7813, 0.8915, 0.8938, 0.897, 0.9, 0.9193, 0.9219, 0.9232, 0.944, 0.9462, 0.9487, 0.95, 0.9655, 0.9902, 1.0939, 1.0965, 1.1005, 1.1039, 1.1058, 1.1098, 1.1151, 1.1294, 1.1329, 1.1344, 1.1481, 1.1664, 1.189, 1.2097, 1.2294, 1.2315, 1.2328, 1.2423, 1.2528, 1.2652, 1.2667, 1.2674, 1.2772, 1.2905, 1.292, 1.2928, 1.3003, 1.3097, 1.3252, 1.3267, 1.3278, 1.3285, 1.3499, 1.3529, 1.3543, 1.3626, 1.3785, 1.3798, 1.3805, 1.3902, 1.3996, 1.4123, 1.4219, 1.4233, 1.424, 1.4359, 1.4373, 1.438, 1.4543, 1.4558, 1.5975, 1.6004, 1.603, 1.8, 1.8041, 1.8062, 1.8417, 1.8453, 1.8483, 1.85, 1.8661, 1.8839, 1.8865, 1.8878, 1.9044, 1.9061, 1.9077, 1.9087, 1.9219, 1.9392, 1.9575, 1.9819, 2.103, 2.1078, 2.1106, 2.1134, 2.1155, 2.1192, 2.1409, 2.1438, 2.1453, 2.1624, 2.1816, 2.2036, 2.2215, 2.2633, 2.2665, 2.2679, 2.2821, 2.4065, 2.4113, 2.4146, 2.6093, 2.6227, 2.6417, 2.6442, 2.6454, 2.6601, 2.6746, 2.6965, 2.699, 2.7011, 2.7024, 2.7169, 2.7354, 2.9121, 2.9159, 2.9215, 2.9326, 2.9353, 2.937, 2.9525, 2.9658, 3.1145, 3.1178, 3.1238, 3.1283, 3.1333, 3.1384, 3.1442, 3.1484, 3.1526, 3.1587, 3.1708, 3.1736, 3.1746, 3.1928, 3.1955, 3.198, 3.1995, 3.3171, 3.7203, 3.7303, 3.7422, 3.7448, 3.746, 3.7614, 3.7793, 3.7817, 3.7829, 3.7963, 3.8181, 3.8209, 3.8223, 3.837, 3.8511, 3.866, 3.8678, 3.8688, 3.8795, 3.8815, 3.8825, 4.0246, 4.0357, 4.0537], "cwnds": [22400, 23800, 25200, 26600, 9800, 5600, 5950, 7172, 8446, 9800, 9800, 5600, 5950, 9800, 5600, 5950, 7172, 8446, 9952, 11253, 9800, 9800, 5600, 5950, 7172, 9800, 5600, 7000, 8400, 9800, 11200, 12600, 14000, 15400, 16800, 18200, 19600, 21000, 22400, 9800, 5600, 5950, 9800, 5600, 5950, 7172, 8446, 9800, 9800, 5600, 5950, 7172, 8446, 9952, 11253, 12729, 9800, 9800, 5600, 5950, 7172, 8446, 9800, 9800, 9800, 9800, 5600, 5950, 7172, 9800, 9800, 5600, 5950, 7172, 8446, 9800, 9800, 5600, 5950, 9800, 5600, 7000, 8400, 9800, 9800, 5600, 5950, 9800, 9800, 5600, 5950, 7172, 9800, 5600, 7000, 8400, 9800, 11200, 12600, 14000, 9800, 5600, 5950, 7172, 8446, 9952, 11253, 9800, 5600, 5950, 7172, 8446, 9800, 5600, 5950, 7172, 9800, 5600, 5950, 7172, 8446, 9800, 9800, 5600, 5950, 9800, 5600, 5950, 7172, 9800, 5600, 5950, 7172, 8446, 9952, 9800, 5600, 5950, 9800, 5600, 5950, 9800, 9800, 5600, 7000, 8400, 5600, 7000, 8400, 9800, 9800, 5600, 5950, 7172, 9800, 5600, 5950, 9800, 9800, 5600, 5950, 7172, 8446, 9952, 9800, 5600, 7000, 8400, 9800, 11200, 12600, 9800, 5600, 5950, 7172, 8446, 9952, 11253, 9800, 5600, 5950, 9800, 5600, 7000, 8400, 5600, 7172, 9800, 5600, 5950, 7172, 8446, 9800, 9800, 5600, 5950, 7172, 9800, 5600, 7000, 8400, 9800, 5600, 5950, 7172, 9800, 5600, 7000, 8400, 9800, 11200, 12600, 14000, 15400, 16800, 18200, 9800, 5600, 5950, 9800, 9800, 5600, 5950, 5600, 5600, 7172, 9800, 5600, 5950, 7172, 9800, 5600, 5950, 7172, 9800, 5600, 5950, 7172, 8446, 9800, 5600, 5950, 9800, 5600, 5950, 5600, 7172, 8446], "ssthreshs": [65535, 65535, 65535, 65535, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 9100, 9100, 9100, 9100, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 14700, 14700, 14700, 14700, 14700, 14700, 14700, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 14000, 14000, 14000, 7700, 7700, 7700, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 11900, 11900, 11900, 11900, 11900, 11900, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 18900, 18900, 18900, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 22400, 22400, 22400, 5600, 5600, 5600, 5600, 5600, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 22400, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600, 5600], "rtt_us": [1969132, 444, 420, 435, 435, 2946, 2946, 448, 444, 327, 327, 5341, 5341, 5341, 2522, 2522, 171, 188, 190, 426, 400, 8753, 5623, 5623, 185, 296, 296, 109118, 109118, 335, 354, 362, 423, 355, 329, 320, 339, 366, 458, 363, 2566, 2566, 2566, 2724, 2724, 309, 296, 387, 6028, 4752, 4752, 245, 207, 293, 329, 258, 258, 6819, 5362, 5362, 192, 470, 364, 9221, 9221, 9221, 5087, 5087, 181, 195, 195, 5095, 5095, 374, 216, 193, 193, 2852, 2852, 2852, 2852, 2852, 110907, 105056, 316, 2500, 2500, 374, 374, 4405, 4405, 437, 481, 481, 481, 86150, 65957, 65957, 348, 433, 433, 2966, 2966, 366, 505, 388, 262, 176, 1659, 1659, 205, 177, 173, 1332, 1332, 282, 180, 1435, 1435, 166, 199, 159, 4449, 2656, 2656, 337, 2936, 2936, 194, 186, 1166, 1166, 226, 174, 201, 164, 1300, 1300, 170, 1234, 1234, 357, 357, 357, 139576, 133883, 133883, 306637, 306637, 372, 12210, 6650, 6650, 580, 405, 2344, 2344, 242, 242, 3290, 3290, 457, 430, 396, 566, 566, 107987, 108678, 108693, 108693, 373, 441, 2707, 2707, 420, 471, 228, 201, 406, 2969, 2969, 2969, 2969, 91726, 74967, 74967, 439, 358, 2231, 2231, 389, 375, 325, 7851, 4742, 4742, 377, 358, 358, 162542, 99360, 99360, 2382, 2382, 338, 187, 187, 151416, 75807, 422, 381, 368, 404, 410, 450, 402, 402, 2616, 2616, 412, 7804, 5161, 5161, 5161, 5161, 386, 386, 2314, 2314, 361, 375, 2216, 2216, 337, 406, 2537, 2537, 392, 303, 316, 1796, 1796, 1796, 1860, 1860, 244, 386, 369], "kbps": [10, 2, 251, 3142, 3142, 556, 556, 3051, 3079, 4181, 4181, 509, 509, 509, 580, 580, 7995, 7272, 7195, 3209, 3417, 323, 438, 438, 7390, 4618, 4618, 240, 240, 4081, 3862, 3776, 3232, 3851, 4155, 4272, 4033, 3735, 2985, 3766, 512, 512, 512, 512, 512, 4424, 4618, 3532, 368, 502, 502, 5580, 6604, 4666, 4155, 5299, 5299, 333, 449, 449, 7120, 2908, 3756, 215, 215, 215, 581, 581, 7553, 7011, 7011, 515, 515, 3655, 6329, 7083, 7083, 697, 697, 697, 697, 697, 78, 130, 4326, 508, 508, 3655, 3655, 477, 477, 3128, 2842, 2842, 2842, 135, 219, 219, 3928, 3157, 3157, 476, 476, 3735, 2707, 3523, 5218, 7768, 797, 797, 6669, 7724, 7902, 796, 796, 4848, 7595, 720, 720, 8236, 6870, 8598, 607, 840, 840, 4056, 582, 582, 7047, 7350, 1020, 1020, 6049, 7857, 6801, 8336, 854, 854, 8042, 946, 946, 3829, 3829, 3829, 47, 83, 83, 74, 74, 3675, 169, 352, 352, 2357, 3375, 511, 511, 5649, 5649, 732, 732, 2991, 3179, 3452, 2415, 2415, 124, 140, 157, 157, 3665, 3100, 459, 459, 3255, 2902, 5996, 6801, 3367, 479, 479, 479, 479, 161, 225, 225, 3114, 3818, 508, 508, 3514, 3645, 4206, 340, 467, 467, 3626, 3818, 3818, 65, 229, 229, 542, 542, 4044, 7311, 7311, 34, 271, 3239, 3588, 3715, 3384, 3334, 3038, 3400, 3400, 493, 493, 3318, 253, 509, 509, 509, 509, 3541, 3541, 530, 530, 3787, 3645, 545, 545, 4056, 3367, 533, 533, 3487, 4512, 4326, 643, 643, 643, 682, 682, 5603, 3541, 3705], "events": ["INIT", "SLOW_START", "SLOW_START", "SLOW_START", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "PARTIAL_ACK", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "PARTIAL_ACK", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "TIMEOUT", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "PARTIAL_ACK", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "PARTIAL_ACK", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "PARTIAL_ACK", "PARTIAL_ACK", "PARTIAL_ACK", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "PARTIAL_ACK", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "PARTIAL_ACK", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "TIMEOUT", "SLOW_START", "SLOW_START", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "PARTIAL_ACK", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "TIMEOUT", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "PARTIAL_ACK", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "PARTIAL_ACK", "TIMEOUT", "SLOW_START", "SLOW_START", "TIMEOUT", "SLOW_START", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "PARTIAL_ACK", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "PARTIAL_ACK", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "TIMEOUT", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "TIMEOUT", "SLOW_START", "SLOW_START", "TIMEOUT", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "PARTIAL_ACK", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "TIMEOUT", "SLOW_START", "SLOW_START", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "TIMEOUT", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "SLOW_START", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "PARTIAL_ACK", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "TIMEOUT", "TIMEOUT", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "FAST_RETRANSMIT", "RECOVERY_EXIT", "CONGESTION_AVOIDANCE", "TIMEOUT", "CONGESTION_AVOIDANCE", "CONGESTION_AVOIDANCE"], "phases": [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null]}, {"label": "Google BBR (4-Phase)", "color": "#1f77b4", "cc_algo": "BBR", "is_bbr": true, "duration_s": 2.164, "avg_kbps": 4130.0, "avg_rtt_ms": 0.6, "min_rtt_ms": 0.15, "max_cwnd": 44800, "fr_count": 54, "to_count": 1, "has_seconds": true, "x_sec": [0.0, 0.0033, 0.0131, 0.018, 0.0217, 0.0266, 0.0301, 0.0336, 0.0383, 0.042, 0.0456, 0.0522, 0.0561, 0.0613, 0.0651, 0.0689, 0.0736, 0.0751, 0.0789, 0.0803, 0.0841, 0.0893, 0.0932, 0.097, 0.1022, 0.1102, 0.1163, 0.1227, 0.1329, 0.1615, 0.1721, 0.2231, 0.2364, 0.2592, 0.2668, 0.269, 0.2728, 0.2757, 0.281, 0.2912, 0.2931, 0.3036, 0.3053, 0.3121, 0.318, 0.3301, 0.3318, 0.3392, 0.3643, 0.3816, 0.4309, 0.4425, 0.4547, 0.4574, 0.4595, 0.4621, 0.4643, 0.4752, 0.4799, 0.4839, 0.4904, 0.4938, 0.4973, 0.5274, 0.5934, 0.6062, 0.63, 0.6322, 0.6341, 0.6379, 0.6405, 0.65, 0.6561, 0.6618, 0.6664, 0.6757, 0.6788, 0.6887, 0.7996, 0.8067, 0.808, 0.8112, 0.8134, 0.817, 0.8236, 0.825, 0.8295, 0.8338, 0.8422, 0.8598, 0.8622, 0.8722, 0.8761, 0.8836, 0.9218, 0.9335, 0.9903, 0.9941, 0.9991, 1.0032, 1.0073, 1.0123, 1.019, 1.0339, 1.0355, 1.0428, 1.0505, 1.074, 1.1486, 1.1739, 1.1792, 1.1834, 1.1874, 1.193, 1.197, 1.2054, 1.2138, 1.2269, 1.2286, 1.2346, 1.2773, 1.3444, 1.3488, 1.3521, 1.3547, 1.3571, 1.3609, 1.3763, 1.3777, 1.3817, 1.3864, 1.3912, 1.3962, 1.4123, 1.4921, 1.5392, 1.547, 1.5579, 1.5595, 1.561, 1.5705, 1.5734, 1.5819, 1.5894, 1.6255, 1.6446, 1.6567, 1.6701, 1.6918, 1.7031, 1.7184, 1.7414, 1.7455, 1.7501, 1.7528, 1.756, 1.765, 1.775, 1.7894, 1.7915, 1.7991, 1.8159, 1.8194, 1.8256, 1.8358, 1.8719, 1.9276, 1.9291, 1.9339, 1.938, 1.9412, 1.9458, 1.9557, 1.9585, 2.1586, 2.1609, 2.1643], "cwnds": [22400, 23800, 25200, 26600, 28000, 29400, 30800, 32200, 33600, 35000, 36400, 37800, 39200, 40600, 42000, 43400, 44800, 44800, 30800, 30800, 32200, 33600, 35000, 36400, 35700, 34300, 32900, 33600, 33600, 33600, 33600, 33600, 33600, 33600, 35000, 36400, 37800, 39200, 40600, 40600, 39900, 39200, 38500, 37100, 35700, 35000, 34300, 34300, 33600, 33600, 33600, 33600, 35000, 36400, 37800, 39200, 40600, 39900, 38500, 37100, 37100, 35700, 34300, 33600, 33600, 33600, 35000, 36400, 37800, 39200, 40600, 39900, 38500, 37100, 35700, 35700, 34300, 34300, 33600, 33600, 35000, 36400, 37800, 39200, 39200, 40600, 39900, 38500, 38500, 37800, 37100, 37100, 35700, 34300, 33600, 33600, 35000, 36400, 37800, 39200, 40600, 39900, 38500, 37800, 37100, 35700, 34300, 33600, 33600, 35000, 36400, 37800, 39200, 40600, 39900, 38500, 37100, 36400, 35700, 34300, 33600, 33600, 35000, 36400, 37800, 39200, 40600, 40600, 39900, 38500, 37100, 35700, 34300, 33600, 33600, 33600, 35000, 35000, 36400, 37800, 37800, 37100, 35700, 34300, 33600, 33600, 33600, 33600, 33600, 33600, 33600, 35000, 36400, 37800, 39200, 40600, 40600, 39900, 39200, 38500, 37100, 36400, 35700, 34300, 33600, 33600, 33600, 35000, 36400, 37800, 39200, 40600, 40600, 39900, 16800, 22400, 23800], "ssthreshs": [65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535], "rtt_us": [670, 378, 432, 385, 354, 328, 372, 289, 410, 394, 341, 441, 379, 383, 363, 385, 336, 336, 372, 372, 346, 367, 350, 362, 392, 395, 315, 267, 185, 215, 186, 359, 380, 214, 274, 172, 263, 343, 352, 187, 1833, 189, 1596, 344, 175, 375, 1506, 1506, 177, 453, 263, 193, 201, 382, 199, 175, 327, 156, 317, 227, 227, 197, 166, 225, 214, 271, 216, 199, 182, 197, 263, 224, 388, 271, 218, 218, 223, 223, 148, 1257, 1224, 160, 180, 156, 156, 1205, 149, 335, 335, 9865, 2364, 2364, 189, 214, 186, 1878, 414, 188, 359, 378, 326, 321, 331, 302, 1534, 196, 257, 192, 375, 453, 375, 410, 430, 358, 379, 413, 399, 370, 1639, 247, 342, 201, 197, 258, 209, 182, 205, 227, 1319, 214, 219, 237, 303, 190, 426, 164, 470, 470, 470, 6503, 6503, 2631, 299, 329, 366, 360, 192, 231, 207, 286, 397, 383, 331, 192, 203, 285, 285, 639, 336, 2186, 377, 346, 3165, 167, 171, 244, 255, 1342, 427, 399, 332, 300, 300, 2453, 2453, 2453, 481], "kbps": [1, 2, 244, 3551, 3862, 4168, 3675, 4730, 3334, 3470, 4009, 3100, 3607, 3569, 3766, 3551, 4069, 4069, 3675, 3675, 3951, 3725, 3906, 3776, 3487, 3461, 4340, 5120, 7390, 6359, 7350, 3808, 3597, 6388, 4989, 7948, 5198, 3985, 3884, 7311, 749, 7233, 755, 3974, 7812, 3645, 667, 667, 7724, 3018, 5198, 7083, 6801, 3579, 6870, 7812, 4181, 8764, 4312, 6022, 6022, 6940, 8236, 6076, 6388, 5044, 6329, 6870, 7512, 6940, 5198, 6103, 3523, 5044, 6271, 6271, 6130, 6130, 9237, 991, 1008, 8544, 7595, 8764, 8764, 982, 9175, 4081, 4081, 367, 618, 618, 7233, 6388, 7350, 540, 3302, 7272, 3808, 3616, 4193, 4259, 4130, 4527, 649, 6975, 5319, 7120, 3645, 3018, 3645, 3334, 3179, 3818, 3607, 3310, 3426, 3695, 624, 5535, 3997, 6801, 6940, 5299, 6541, 7512, 6669, 6022, 821, 6388, 6242, 5768, 4512, 7195, 3209, 8336, 781, 781, 781, 492, 492, 432, 4572, 4155, 3735, 3797, 7120, 5918, 6604, 4780, 3443, 3569, 4130, 7120, 6734, 4797, 4797, 631, 4069, 632, 3626, 3951, 536, 8186, 7995, 5603, 5361, 816, 3201, 3426, 4118, 4557, 4557, 586, 586, 586, 2], "events": ["INIT", "BBR_STARTUP", "BBR_STARTUP", "BBR_STARTUP", "BBR_STARTUP", "BBR_STARTUP", "BBR_STARTUP", "BBR_STARTUP", "BBR_STARTUP", "BBR_STARTUP", "BBR_STARTUP", "BBR_STARTUP", "BBR_STARTUP", "BBR_STARTUP", "BBR_STARTUP", "BBR_STARTUP", "BBR_DRAIN", "BBR_DRAIN", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_PROBE_BW", "BBR_FAST_RETX", "BBR_PROBE_BW", "BBR_TIMEOUT", "BBR_STARTUP", "BBR_STARTUP"], "phases": ["STARTUP", "STARTUP", "STARTUP", "STARTUP", "STARTUP", "STARTUP", "STARTUP", "STARTUP", "STARTUP", "STARTUP", "STARTUP", "STARTUP", "STARTUP", "STARTUP", "STARTUP", "STARTUP", "DRAIN", "DRAIN", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "PROBE_BW", "STARTUP", "STARTUP", "STARTUP"]}];
+const PHASE_BG = {
+  STARTUP: "rgba(34,197,94,0.13)",
+  DRAIN: "rgba(245,158,11,0.15)",
+  PROBE_BW: "rgba(59,130,246,0.12)",
+  PROBE_RTT: "rgba(168,85,247,0.15)"
+};
+const visible = SERIES.map(() => true);
+let zoom = { x0: 0, x1: 1 };
+let dragStart = null;
+let hoverFrac = null;
+
+function renderCards() {
+  const el = document.getElementById("cards");
+  el.innerHTML = SERIES.map(s => `
+    <div class="card">
+      <div class="ttl"><span class="dot" style="background:${s.color}"></span>${s.label} (${s.cc_algo})</div>
+      <div class="stat"><span>So mau:</span><b>${s.cwnds.length} events</b></div>
+      <div class="stat"><span>Thoi gian:</span><b>${s.duration_s} s</b></div>
+      <div class="stat"><span>Toc do TB:</span><b>${s.avg_kbps} KB/s</b></div>
+      <div class="stat"><span>cwnd Max:</span><b>${s.max_cwnd} B (${(s.max_cwnd/1400).toFixed(1)} MSS)</b></div>
+      <div class="stat"><span>RTT TB / Min:</span><b>${s.avg_rtt_ms} / ${s.min_rtt_ms} ms</b></div>
+      <div class="stat"><span>FastRetx / RTO:</span><b>${s.fr_count} / ${s.to_count}</b></div>
+    </div>`).join("");
+
+  const tg = document.getElementById("seriesToggles");
+  tg.innerHTML = SERIES.map((s, i) => `
+    <label><input type="checkbox" checked onchange="visible[${i}]=this.checked;draw();renderTable();">
+    <span class="dot" style="background:${s.color}"></span>${s.label}</label>`).join("");
+}
+
+function getXArr(s) {
+  const mode = document.getElementById("xMode").value;
+  if (mode === "time" && s.has_seconds) return s.x_sec;
+  if (mode === "progress") {
+    const denom = Math.max(1, s.cwnds.length - 1);
+    return s.cwnds.map((_, i) => +(100 * i / denom).toFixed(2));
+  }
+  return s.cwnds.map((_, i) => i);
+}
+
+function draw() {
+  const canvas = document.getElementById("chart");
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = Math.max(600, Math.floor(rect.width * dpr));
+  canvas.height = Math.max(420, Math.floor(rect.height * dpr));
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const W = rect.width, H = rect.height;
+
+  ctx.fillStyle = "#0b1220";
+  ctx.fillRect(0, 0, W, H);
+
+  const ML = 72, MR = 20, MT = 20, PH1 = Math.floor(H * 0.56), GAP = 36, MT2 = MT + PH1 + GAP, PH2 = H - MT2 - 28;
+  const PW = W - ML - MR;
+
+  let maxX = 1, maxY1 = 65535, maxY2 = 200;
+  const subKey = document.getElementById("subMetric").value;
+  SERIES.forEach((s, i) => {
+    if (!visible[i]) return;
+    const xs = getXArr(s);
+    if (xs.length) maxX = Math.max(maxX, xs[xs.length - 1]);
+    s.cwnds.forEach(c => maxY1 = Math.max(maxY1, c));
+    s.ssthreshs.forEach(ss => maxY1 = Math.max(maxY1, ss));
+    const arr2 = subKey === "kbps" ? s.kbps : s.rtt_us;
+    arr2.forEach(v => maxY2 = Math.max(maxY2, v));
+  });
+
+  const xMin = zoom.x0 * maxX, xMax = Math.max(xMin + 1e-6, zoom.x1 * maxX);
+  const mapX = x => ML + ((x - xMin) / (xMax - xMin)) * PW;
+  const mapY1 = y => MT + PH1 - (y / maxY1) * PH1;
+  const mapY2 = y => MT2 + PH2 - (y / maxY2) * PH2;
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(ML, MT, PW, PH1); ctx.clip();
+  if (document.getElementById("chkPhases").checked) {
+    const bbr = SERIES.find((s, i) => visible[i] && s.is_bbr);
+    if (bbr) {
+      const xs = getXArr(bbr);
+      for (let i = 0; i < bbr.phases.length - 1; i++) {
+        const ph = bbr.phases[i];
+        if (!ph || !PHASE_BG[ph]) continue;
+        const x0 = mapX(xs[i]), x1 = mapX(xs[i + 1]);
+        ctx.fillStyle = PHASE_BG[ph];
+        ctx.fillRect(x0, MT, Math.max(1, x1 - x0), PH1);
+      }
+    }
+  }
+
+  // Grid Y1
+  ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const yv = maxY1 * i / 4, yy = mapY1(yv);
+    ctx.beginPath(); ctx.moveTo(ML, yy); ctx.lineTo(ML + PW, yy); ctx.stroke();
+  }
+  ctx.restore();
+
+  // Labels Y1 & Y2
+  ctx.fillStyle = "#94a3b8"; ctx.font = "11px sans-serif"; ctx.textAlign = "right";
+  for (let i = 0; i <= 4; i++) {
+    const yv = Math.round(maxY1 * i / 4);
+    ctx.fillText(yv, ML - 6, mapY1(yv) + 4);
+  }
+  for (let i = 0; i <= 3; i++) {
+    const yv = Math.round(maxY2 * i / 3);
+    ctx.fillText(yv, ML - 6, mapY2(yv) + 4);
+  }
+  ctx.textAlign = "center";
+  for (let i = 0; i <= 6; i++) {
+    const xv = xMin + (xMax - xMin) * i / 6;
+    const xm = document.getElementById("xMode").value;
+    const lbl = xm === "time" ? xv.toFixed(2) + "s" : (xm === "progress" ? xv.toFixed(0) + "%" : Math.round(xv));
+    ctx.fillText(lbl, ML + PW * i / 6, MT2 + PH2 + 16);
+  }
+  ctx.strokeStyle = "#475569";
+  ctx.strokeRect(ML, MT, PW, PH1);
+  ctx.strokeRect(ML, MT2, PW, PH2);
+
+  // Curves
+  const showSsth = document.getElementById("chkSsthresh").checked;
+  SERIES.forEach((s, si) => {
+    if (!visible[si]) return;
+    const xs = getXArr(s);
+
+    // Panel 1: cwnd & ssthresh
+    ctx.save(); ctx.beginPath(); ctx.rect(ML, MT, PW, PH1); ctx.clip();
+    if (showSsth) {
+      ctx.strokeStyle = "#f59e0b"; ctx.setLineDash([5, 4]); ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      xs.forEach((x, idx) => { const px = mapX(x), py = mapY1(s.ssthreshs[idx]); idx ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+    ctx.strokeStyle = s.color; ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    xs.forEach((x, idx) => { const px = mapX(x), py = mapY1(s.cwnds[idx]); idx ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+    ctx.stroke();
+
+    xs.forEach((x, idx) => {
+      const ev = s.events[idx];
+      if (ev.includes("FAST_RET")) {
+        ctx.fillStyle = "#ef4444"; ctx.beginPath(); ctx.arc(mapX(x), mapY1(s.cwnds[idx]), 4, 0, Math.PI * 2); ctx.fill();
+      } else if (ev.includes("TIMEOUT")) {
+        ctx.fillStyle = "#a855f7"; ctx.fillRect(mapX(x) - 4, mapY1(s.cwnds[idx]) - 4, 8, 8);
+      }
+    });
+    ctx.restore();
+
+    // Panel 2: kbps or rtt_us
+    ctx.save(); ctx.beginPath(); ctx.rect(ML, MT2, PW, PH2); ctx.clip();
+    const arr2 = subKey === "kbps" ? s.kbps : s.rtt_us;
+    ctx.strokeStyle = s.color; ctx.lineWidth = 2;
+    ctx.beginPath();
+    let started = false;
+    xs.forEach((x, idx) => {
+      if (arr2[idx] <= 0) return;
+      const px = mapX(x), py = mapY2(arr2[idx]);
+      if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+    ctx.restore();
+  });
+
+  if (hoverFrac !== null) {
+    const hx = ML + hoverFrac * PW;
+    ctx.strokeStyle = "rgba(56,189,248,0.6)"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(hx, MT); ctx.lineTo(hx, MT2 + PH2); ctx.stroke();
+  }
+}
+
+function renderTable() {
+  const f = document.getElementById("evFilter").value;
+  const rows = [];
+  SERIES.forEach((s, si) => {
+    if (!visible[si]) return;
+    s.events.forEach((ev, idx) => {
+      if (f === "LOSS" && !ev.includes("FAST_RET") && !ev.includes("TIMEOUT")) return;
+      if (f === "PHASE" && !ev.startsWith("BBR_")) return;
+      if (rows.length < 300) {
+        rows.push(`<tr><td style="color:${s.color}">${s.label}</td><td>${idx}</td><td>${s.x_sec[idx]}</td><td>${ev}</td><td>${s.phases[idx] || "-"}</td><td>${s.cwnds[idx]} (${(s.cwnds[idx]/1400).toFixed(1)})</td><td>${s.ssthreshs[idx]}</td><td>${s.rtt_us[idx]}</td><td>${s.kbps[idx]}</td></tr>`);
+      }
+    });
+  });
+  document.getElementById("evBody").innerHTML = rows.join("");
+}
+
+const canvas = document.getElementById("chart");
+const tip = document.getElementById("tooltip");
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const frac = Math.min(1, Math.max(0, (e.clientX - rect.left - 72) / Math.max(1, rect.width - 92)));
+  const span = zoom.x1 - zoom.x0;
+  const factor = e.deltaY < 0 ? 0.78 : 1.28;
+  const newSpan = Math.min(1, Math.max(0.03, span * factor));
+  const center = zoom.x0 + frac * span;
+  zoom.x0 = Math.max(0, center - frac * newSpan);
+  zoom.x1 = Math.min(1, zoom.x0 + newSpan);
+  if (zoom.x1 - zoom.x0 < newSpan) zoom.x0 = Math.max(0, zoom.x1 - newSpan);
+  draw();
+});
+canvas.addEventListener("mousedown", e => { dragStart = { x: e.clientX, x0: zoom.x0, x1: zoom.x1 }; });
+window.addEventListener("mouseup", () => { dragStart = null; });
+canvas.addEventListener("mousemove", e => {
+  const rect = canvas.getBoundingClientRect();
+  const PW = Math.max(1, rect.width - 92);
+  if (dragStart) {
+    const dxFrac = ((e.clientX - dragStart.x) / PW) * (dragStart.x1 - dragStart.x0);
+    let nx0 = dragStart.x0 - dxFrac, nx1 = dragStart.x1 - dxFrac;
+    if (nx0 < 0) { nx1 -= nx0; nx0 = 0; }
+    if (nx1 > 1) { nx0 -= (nx1 - 1); nx1 = 1; }
+    zoom.x0 = Math.max(0, nx0); zoom.x1 = Math.min(1, nx1);
+    draw(); return;
+  }
+  const frac = (e.clientX - rect.left - 72) / PW;
+  if (frac < 0 || frac > 1) { hoverFrac = null; tip.style.display = "none"; draw(); return; }
+  hoverFrac = frac; draw();
+  let maxX = 1;
+  SERIES.forEach((s, i) => { if (visible[i]) { const xs = getXArr(s); if (xs.length) maxX = Math.max(maxX, xs[xs.length - 1]); } });
+  const targetX = (zoom.x0 + frac * (zoom.x1 - zoom.x0)) * maxX;
+  const lines = SERIES.map((s, i) => {
+    if (!visible[i]) return "";
+    const xs = getXArr(s);
+    let best = 0, bestD = 1e18;
+    xs.forEach((x, idx) => { const d = Math.abs(x - targetX); if (d < bestD) { bestD = d; best = idx; } });
+    return `<div style="margin-top:4px;border-top:1px solid #334155;padding-top:3px"><b style="color:${s.color}">${s.label}</b> (${s.events[best]})<br>cwnd=${s.cwnds[best]}B (${(s.cwnds[best]/1400).toFixed(1)} MSS), ssth=${s.ssthreshs[best]}<br>RTT=${s.rtt_us[best]}us, Rate=${s.kbps[best]}KB/s, Phase=${s.phases[best] || "-"}</div>`;
+  }).join("");
+  tip.innerHTML = `<b>X = ${targetX.toFixed(2)}</b>` + lines;
+  tip.style.display = "block";
+  tip.style.left = Math.min(window.innerWidth - 310, e.clientX + 14) + "px";
+  tip.style.top = Math.min(window.innerHeight - 180, e.clientY + 14) + "px";
+});
+canvas.addEventListener("mouseleave", () => { hoverFrac = null; tip.style.display = "none"; draw(); });
+document.getElementById("btnReset").onclick = () => { zoom = { x0: 0, x1: 1 }; draw(); };
+["chkSsthresh", "chkPhases", "xMode", "subMetric"].forEach(id => document.getElementById(id).onchange = draw);
+document.getElementById("evFilter").onchange = renderTable;
+window.addEventListener("resize", draw);
+
+renderCards();
+renderTable();
+draw();
+</script>
+</body>
+</html>

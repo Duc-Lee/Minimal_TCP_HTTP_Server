@@ -42,6 +42,7 @@ tcp_init(void)
     tcp_mgr.hash_table[i] = 0;
 
   release(&tcp_mgr.lock);
+  tcp_cc_event_init();
   tcp_timer_selftest();
 }
 
@@ -375,14 +376,16 @@ tcp_timer_process(void)
 // dem mbuf con nam trong retransmit_q / ooo_queue cua moi pcb va phat hien
 // pcb "zombie": state CLOSED, khong con socket nao tro toi (sock == 0) nhung
 // lai khong nam trong free_list -> khong bao gio duoc thu hoi.
-void
-tcp_audit(struct net_audit *a)
+static void
+tcp_scan_pool(struct net_audit *a, struct tcp_fsm_counts *fsm)
 {
   char in_free[TCP_PCB_POOL_SIZE];
   int nfree = 0, listen = 0, conns = 0, tw = 0, zombie = 0;
   int rtx = 0, ooo = 0;
 
   memset(in_free, 0, sizeof(in_free));
+  if (fsm)
+    memset(fsm, 0, sizeof(*fsm));
 
   acquire(&tcp_mgr.lock);
   for (struct tcp_pcb *p = tcp_mgr.free_list; p; p = p->next) {
@@ -392,39 +395,77 @@ tcp_audit(struct net_audit *a)
     in_free[idx] = 1;
     nfree++;
   }
+  if (fsm)
+    fsm->counts[TCP_CLOSED] = (uint32)nfree;
 
   for (int i = 0; i < TCP_PCB_POOL_SIZE; i++) {
     struct tcp_pcb *pcb = &tcp_mgr.pcbs[i];
     acquire(&pcb->lock);
-    for (struct mbuf *m = pcb->retransmit_q; m; m = m->next)
-      rtx++;
-    for (struct mbuf *m = pcb->ooo_queue; m; m = m->next)
-      ooo++;
+    if (a) {
+      for (struct mbuf *m = pcb->retransmit_q; m; m = m->next)
+        rtx++;
+      for (struct mbuf *m = pcb->ooo_queue; m; m = m->next)
+        ooo++;
+    }
 
     if (!in_free[i]) {
-      if (pcb->state == TCP_LISTEN)
+      if (pcb->state == TCP_LISTEN) {
         listen++;
-      else if (pcb->state == TCP_CLOSED) {
-        if (pcb->sock == 0)
+        if (fsm) {
+          fsm->counts[TCP_LISTEN]++;
+          fsm->total_active++;
+        }
+      } else if (pcb->state == TCP_CLOSED) {
+        if (pcb->sock == 0) {
           zombie++;
+        } else if (fsm) {
+          fsm->counts[TCP_CLOSED]++;
+        }
       } else {
         conns++;
         if (pcb->state == TCP_TIME_WAIT)
           tw++;
+        if (fsm) {
+          if (pcb->state > 0 && pcb->state < TCP_FSM_NUM_STATES)
+            fsm->counts[pcb->state]++;
+          fsm->total_active++;
+        }
       }
     }
     release(&pcb->lock);
   }
   release(&tcp_mgr.lock);
 
-  a->tcp_pcb_total = TCP_PCB_POOL_SIZE;
-  a->tcp_pcb_free = nfree;
-  a->tcp_listen = listen;
-  a->tcp_conns = conns;
-  a->tcp_time_wait = tw;
-  a->tcp_zombie = zombie;
-  a->tcp_rtx_mbufs = rtx;
-  a->tcp_ooo_mbufs = ooo;
+  if (a) {
+    a->tcp_pcb_total = TCP_PCB_POOL_SIZE;
+    a->tcp_pcb_free = nfree;
+    a->tcp_listen = listen;
+    a->tcp_conns = conns;
+    a->tcp_time_wait = tw;
+    a->tcp_zombie = zombie;
+    a->tcp_rtx_mbufs = rtx;
+    a->tcp_ooo_mbufs = ooo;
+  }
+  if (fsm) {
+    fsm->pcb_free = (uint32)nfree;
+    fsm->zombie = (uint32)zombie;
+    fsm->total_events = tcp_events_total_count();
+  }
+}
+
+void
+tcp_audit(struct net_audit *a)
+{
+  tcp_scan_pool(a, 0);
+}
+
+int
+tcp_get_fsm_counts(struct tcp_fsm_counts *fsm)
+{
+  if (!fsm)
+    return -1;
+  tcp_scan_pool(0, fsm);
+  return 0;
 }
 
 // tong hop bien ban kiem toan toan bo ngan xep mang

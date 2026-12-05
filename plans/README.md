@@ -2,7 +2,7 @@
 ## Dự Án: Minimal TCP/IP Stack & HTTP Server trên xv6-riscv (64-bit)
 
 > **Nhóm thực hiện:** 3 Thành viên (TV1, TV2, TV3)  
-> **Thời gian:** 6 Tuần  
+> **Thời gian:** 7 Tuần  
 > **Nền tảng:** Hệ điều hành giáo dục xv6-riscv, kiến trúc phần cứng RISC-V 64-bit, Card mạng Intel E1000 ảo hóa trên QEMU.  
 > **Repository:** [Minimal_TCP_HTTP_Server](https://github.com/Duc-Lee/Minimal_TCP_HTTP_Server)
 
@@ -61,7 +61,7 @@ Dự án được phân chia thành 3 nhóm module kỹ thuật để các thàn
 
 ---
 
-## 3. Lộ Trình Tổng Thể 6 Tuần (Master Roadmap)
+## 3. Lộ Trình Tổng Thể 7 Tuần (Master Roadmap)
 
 ```mermaid
 flowchart TD
@@ -70,6 +70,17 @@ flowchart TD
     W3 --> W4["TUẦN 4: Đa Kết Nối & Web Server<br>Pre-fork Worker Pool, HTTP/1.1 Keep-Alive, Tương thích Browser"]
     W4 --> W5["TUẦN 5: Đột Phá Hiệu Năng ('Wow' Factor)<br>Zero-Copy sys_sendfile (đo rdcycle), Google BBR & Live ASCII tcptrace"]
     W5 --> W6["TUẦN 6: Thử Thách Cực Đoan & Đóng Gói<br>Stress Test 50 Clients, Zero Leak Memory, Demo 1-Click & Báo Cáo"]
+    W6 --> W7["TUẦN 7: Trực Quan Hóa Toàn Diện - Live Web Dashboard, Kernel Telemetry Ring Buffer, Interactive Plots & ANSI Console"]
+```
+
+### Luồng Trực Quan Hóa Tuần 7 (3 Thành Viên)
+
+```mermaid
+flowchart LR
+    TV1["TV1: Telemetry L2/L3 & memaudit -w"] --> API["/api/metrics & ANSI Console"]
+    TV2["TV2: TCP Event Ring Buffer & Live Comparison Plots"] --> API
+    TV3["TV3: httpd JSON Endpoint, Web Dashboard & tcptrace Mau"] --> UI["Browser Live Monitor + HTML Interactive Report"]
+    API --> UI
 ```
 
 ---
@@ -90,6 +101,7 @@ Hồ sơ kế hoạch chi tiết được phân rã thành các tài liệu chuy
 4. [Tuần 4: Web Server Multi-worker, HTTP/1.1, Tương thích Trình duyệt thật & Window Scale (week_4.md)](weeks/week_4.md)
 5. [Tuần 5: Zero-Copy sys_sendfile (đo rdcycle), Google BBR & Live ASCII Dashboard (week_5.md)](weeks/week_5.md)
 6. [Tuần 6: Stress test chịu tải nặng, Khử rò rỉ bộ nhớ, Demo 1-Click & Hoàn thiện báo cáo (week_6.md)](weeks/week_6.md)
+7. [Tuần 7: Trực quan hóa toàn diện — Live Web Dashboard, Kernel Telemetry Ring Buffer, Interactive Plots & ANSI Console (week_7.md)](weeks/week_7.md)
 
 ---
 

@@ -11,6 +11,7 @@ ALL_TESTS = [
     "tests/tcp/test_bbr.py",
     "tests/tcp/test_hwclock.py",
     "tests/tcp/test_stress.py",
+    "tests/tcp/test_week7_telemetry.py",
 ]
 
 def main():

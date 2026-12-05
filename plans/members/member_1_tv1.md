@@ -111,7 +111,49 @@
 
 ---
 
+### TUẦN 7: Hạ Tầng Telemetry `mbuf` / `E1000` / `ARP` & Giám Sát Trực Quan Bộ Đệm Thời Gian Thực
+* **Mục tiêu kỹ thuật:** Cung cấp luồng số liệu tầng liên kết, IP, bộ định thời RTO và bảng kiểm toán 512 `mbuf` ở độ phân giải mili-giây để Web Dashboard (TV3) và Terminal UI hiển thị trực quan không gây nghẽn ngắt phần cứng.
+
+```mermaid
+flowchart LR
+    MBUF["kernel/mbuf.c: Free / RX / TX / RTX / OOO Watermark"] --> AUDIT["SYS_memaudit (#34)"]
+    NIC["kernel/e1000.c: TX/RX Packets & tx_loss_sim Delta"] --> AUDIT
+    TMR["kernel/arp.c & tcp_timer.c: ARP Miss & RTO Backoff Count"] --> AUDIT
+    AUDIT --> TUI["user/memaudit -w (Thanh mau ANSI 512 buffers)"]
+    AUDIT --> API["user/httpd /api/metrics (Panel Mbuf & NIC)"]
+```
+
+* **Nhiệm vụ cụ thể:**
+  1. **Mở rộng Telemetry Tầng L2/L3 & Bộ Đệm (`kernel/mbuf.c`, `kernel/e1000.c`, `kernel/arp.c`, `kernel/tcp_timer.c`, `kernel/net.h`):**
+     - Bổ sung bộ đếm sự kiện tích lũy & watermark trong `struct net_audit` (phục vụ tính tốc độ delta trên mỗi 300–500ms): `tx_bytes`, `rx_bytes`, `rto_backoff_count`, `arp_miss_count`, `rx_ring_peak`.
+     - Tối ưu đường đọc `SYS_memaudit (#34)` giữ khóa ngắn O(1) để trình duyệt polling `/api/metrics` liên tục không gây stall ring đệm E1000 hay làm nhiễu đo RTT của TCP.
+  2. **Nâng cấp `user/memaudit.c` Thành Màn Hình Giám Sát Trực Quan (`-w` / `-j`):**
+     - Thêm chế độ theo dõi liên tục `memaudit -w` vẽ thanh phân bố 512 `mbuf` theo màu ANSI: Xanh (`free > 50%`), Vàng (`20%–50%`), Đỏ (`free < 20%` hoặc `leaked != 0`), hiển thị `accounted = 512/512` và `min_free`.
+     - Hỗ trợ cờ xuất dòng gọn/JSON-friendly (`memaudit -j`) để kịch bản test Tuần 7 thu thập chuỗi biến thiên `mbuf_free` theo thời gian.
+
+     ```text
+     [memaudit -w] Loss: 10% | Accounted: 512/512 | Min Free: 421 | LEAK: 0 (PASS)
+       FREE   [██████████████████████████░░░░░░] 452/512 (88.3%)
+       RX_RNG [██░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]  32/512 ( 6.3%)
+       TX/RTX [█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]  26/512 ( 5.1%)
+       OOO    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]   2/512 ( 0.4%)
+     ```
+
+  3. **Kịch Bản Demo Trực Quan Tác Động Mất Gói (`setloss` Live Trigger):**
+     - Phối hợp với TV3 kiểm thử kịch bản bật/tắt `setloss 0 -> 10 -> 20 -> 0` trong lúc trình duyệt mở Live Dashboard, đảm bảo đồ thị `tx_loss_sim` và thanh `TX/RTX` co giãn tức thì rồi thu hồi về `480/512 free`, `leaked = 0`.
+
+---
+
 ## 3. Tiêu Chí Nghiệm Thu (KPIs) Của TV1
+
+### KPIs Bổ Sung Tuần 7 (Trực Quan Hóa Telemetry)
+| Hạng mục | Chỉ tiêu cần đạt | Cách kiểm chứng |
+| :--- | :--- | :--- |
+| **Polling Overhead** | Đọc `memaudit()` chu kỳ 300ms không gây mất gói giả tạo (`rx_nombuf = 0`) | So sánh kết quả `test_week6_benchmark.py` khi bật/tắt Dashboard |
+| **Thanh màu `memaudit -w`** | Hiển thị đầy đủ 512 buffers, đổi màu chính xác theo ngưỡng, tổng khớp 100% | Chạy song song `memaudit -w` trong bài stress 8 kết nối ở loss 20% |
+| **Zero-Leak Sau Stress Động** | Khi chuyển `setloss 20 -> 0` và đóng kết nối, `leaked = 0`, `mbuf_free = 480/512` | Quan sát đồng bộ trên cả `memaudit -w` và panel Web Dashboard |
+
+### KPIs Nền Tảng (Tuần 1 – Tuần 6)
 
 | Hạng mục | Chỉ tiêu định lượng | Phương pháp đo lường |
 | :--- | :--- | :--- |

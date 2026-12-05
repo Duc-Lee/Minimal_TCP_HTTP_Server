@@ -13,12 +13,121 @@
 // Thuat toan mac dinh he thong: BBR (co the doi bang syscall sys_set_cc)
 int tcp_cc_algo = CC_BBR;
 
-// In trace cwnd cho script plot_cwnd.py tren host
+// Ring buffer su kien cwnd trong kernel (tuan 7 - TV2)
+// Quy tac khoa: tcp_ev_ring.lock la leaf lock (khong bao gio acquire lock khac
+// hoac goi kalloc/printk/either_copyout khi dang giu khoa nay).
+static struct {
+  struct spinlock lock;
+  int initialized;
+  struct tcp_event entries[TCP_EVENT_RING_SIZE];
+  uint32 head;     // vi tri ghi tiep theo (0..TCP_EVENT_RING_SIZE-1)
+  uint32 count;    // so su kien hop le trong ring (<= TCP_EVENT_RING_SIZE)
+  uint32 next_seq; // bo dem thu tu su kien don dieu (>= 1)
+} tcp_ev_ring;
+
+static const struct {
+  const char *name;
+  uint8 code;
+} tcp_ev_map[] = {
+  { "INIT",                 TCP_EV_INIT },
+  { "SLOW_START",           TCP_EV_SLOW_START },
+  { "CONGESTION_AVOIDANCE", TCP_EV_CONG_AVOID },
+  { "FAST_RETRANSMIT",      TCP_EV_FAST_RETX },
+  { "PARTIAL_ACK",          TCP_EV_PARTIAL_ACK },
+  { "RECOVERY_EXIT",        TCP_EV_RECOVERY_EXIT },
+  { "TIMEOUT",              TCP_EV_TIMEOUT },
+  { "BASIC_TIMEOUT",        TCP_EV_TIMEOUT },
+  { "BBR_STARTUP",          TCP_EV_BBR_STARTUP },
+  { "BBR_DRAIN",            TCP_EV_BBR_DRAIN },
+  { "BBR_PROBE_BW",         TCP_EV_BBR_PROBE_BW },
+  { "BBR_PROBE_RTT",        TCP_EV_BBR_PROBE_RTT },
+  { "BBR_FAST_RETX",        TCP_EV_FAST_RETX },
+  { "BBR_TIMEOUT",          TCP_EV_TIMEOUT },
+};
+
+static uint8
+tcp_ev_code(const char *ev)
+{
+  for (int i = 0; i < (int)(sizeof(tcp_ev_map) / sizeof(tcp_ev_map[0])); i++) {
+    if (strncmp(ev, tcp_ev_map[i].name, 32) == 0)
+      return tcp_ev_map[i].code;
+  }
+  return TCP_EV_INIT;
+}
+
+static const char *
+tcp_ev_name(uint8 code)
+{
+  static const char *names[] = {
+    "INIT", "SLOW_START", "CONG_AVOID", "FAST_RETX",
+    "PARTIAL_ACK", "RECOVERY_EXIT", "TIMEOUT", "BBR_STARTUP",
+    "BBR_DRAIN", "BBR_PROBE_BW", "BBR_PROBE_RTT"
+  };
+  if (code < (uint8)(sizeof(names) / sizeof(names[0])))
+    return names[code];
+  return "UNKNOWN";
+}
+
+void
+tcp_cc_event_init(void)
+{
+  if (!tcp_ev_ring.initialized) {
+    initlock(&tcp_ev_ring.lock, "tcp_ev_ring");
+    tcp_ev_ring.initialized = 1;
+  }
+  acquire(&tcp_ev_ring.lock);
+  tcp_ev_ring.head = 0;
+  tcp_ev_ring.count = 0;
+  tcp_ev_ring.next_seq = 1;
+  release(&tcp_ev_ring.lock);
+}
+
+static void
+tcp_cc_record_raw(uint64 tick_us, uint16 lport, uint16 rport, uint8 cc_algo,
+                  uint8 bbr_state, uint8 ev_code, uint32 cwnd, uint32 ssthresh,
+                  uint32 rtt_us, uint32 min_rtt_us, uint32 delivery_kbps)
+{
+  if (!tcp_ev_ring.initialized)
+    return;
+
+  acquire(&tcp_ev_ring.lock);
+  struct tcp_event *e = &tcp_ev_ring.entries[tcp_ev_ring.head];
+  e->tick_us = tick_us;
+  e->seq = tcp_ev_ring.next_seq++;
+  e->cwnd = cwnd;
+  e->ssthresh = ssthresh;
+  e->rtt_us = rtt_us;
+  e->delivery_kbps = delivery_kbps;
+  e->local_port = lport;
+  e->remote_port = rport;
+  e->cc_algo = cc_algo;
+  e->bbr_state = bbr_state;
+  e->event_type = ev_code;
+  e->pad = 0;
+  e->min_rtt_us = min_rtt_us;
+
+  tcp_ev_ring.head = (tcp_ev_ring.head + 1) % TCP_EVENT_RING_SIZE;
+  if (tcp_ev_ring.count < TCP_EVENT_RING_SIZE)
+    tcp_ev_ring.count++;
+  release(&tcp_ev_ring.lock);
+}
+
+// Ghi su kien vao ring buffer kernel va in log UART cho host plotter
 static inline void
 tcp_cc_trace(struct tcp_pcb *pcb, const char *ev)
 {
-  printk("cwnd: t=%d %s cwnd=%d ssthresh=%d\n",
-         ticks, ev, pcb->cwnd, pcb->ssthresh);
+  uint64 now_us = tcp_now_us();
+  uint32 kbps = pcb->delivery_rate / 1024;
+  uint8 ev_code = tcp_ev_code(ev);
+
+  tcp_cc_record_raw(now_us, pcb->local_port, pcb->remote_port,
+                    (uint8)pcb->cc_algo, (uint8)pcb->bbr_state, ev_code,
+                    pcb->cwnd, pcb->ssthresh, pcb->latest_rtt_us,
+                    pcb->min_rtt_us, kbps);
+
+  printk("cwnd: t=%d %s cwnd=%d ssthresh=%d rtt_us=%u kbps=%u phase=%d t_us=%lu\n",
+         ticks, ev, pcb->cwnd, pcb->ssthresh, pcb->latest_rtt_us, kbps,
+         pcb->bbr_state, now_us);
 }
 
 // Chuyen doi thuat toan kiem soat tac nghen toan cuc va cac PCB dang hoat dong
@@ -399,4 +508,176 @@ tcp_cc_on_timeout(struct tcp_pcb *pcb)
   pcb->dupack_cnt = 0;
   pcb->recover = pcb->snd_nxt;
   tcp_cc_trace(pcb, "TIMEOUT");
+}
+
+// Lay moc seq bat dau va so luong su kien moi nhat co trong ring buffer
+int
+tcp_events_start_seq(int max_events, uint32 *start_seq_out)
+{
+  if (!tcp_ev_ring.initialized || max_events <= 0)
+    return 0;
+
+  acquire(&tcp_ev_ring.lock);
+  uint32 avail = tcp_ev_ring.count;
+  uint32 want = (uint32)max_events;
+  if (want > avail)
+    want = avail;
+  if (want > 0 && start_seq_out) {
+    uint32 oldest =
+        (tcp_ev_ring.head + TCP_EVENT_RING_SIZE - avail) % TCP_EVENT_RING_SIZE;
+    uint32 skip = avail - want;
+    *start_seq_out =
+        tcp_ev_ring.entries[(oldest + skip) % TCP_EVENT_RING_SIZE].seq;
+  }
+  release(&tcp_ev_ring.lock);
+  return (int)want;
+}
+
+// Chep mot lo su kien co seq >= cur_seq (toi da batch_cap) vao bo dem kernel
+int
+tcp_events_copy_batch(uint32 cur_seq, struct tcp_event *out, int batch_cap)
+{
+  if (!tcp_ev_ring.initialized || !out || batch_cap <= 0)
+    return 0;
+
+  acquire(&tcp_ev_ring.lock);
+  int copied = 0;
+  if (tcp_ev_ring.count > 0) {
+    uint32 oldest =
+        (tcp_ev_ring.head + TCP_EVENT_RING_SIZE - tcp_ev_ring.count) %
+        TCP_EVENT_RING_SIZE;
+    for (uint32 i = 0; i < tcp_ev_ring.count && copied < batch_cap; i++) {
+      struct tcp_event *e =
+          &tcp_ev_ring.entries[(oldest + i) % TCP_EVENT_RING_SIZE];
+      if (e->seq >= cur_seq)
+        out[copied++] = *e;
+    }
+  }
+  release(&tcp_ev_ring.lock);
+  return copied;
+}
+
+uint32
+tcp_events_total_count(void)
+{
+  if (!tcp_ev_ring.initialized)
+    return 0;
+  acquire(&tcp_ev_ring.lock);
+  uint32 total = tcp_ev_ring.next_seq - 1;
+  release(&tcp_ev_ring.lock);
+  return total;
+}
+
+void
+tcp_dump_events(void)
+{
+  struct tcp_event *kbuf = (struct tcp_event *)kalloc();
+  if (!kbuf)
+    return;
+
+  int cap = PGSIZE / (int)sizeof(struct tcp_event);
+  if (cap > 32)
+    cap = 32;
+  uint32 cur_seq = 0;
+  int want = tcp_events_start_seq(cap, &cur_seq);
+  int n = (want > 0) ? tcp_events_copy_batch(cur_seq, kbuf, want) : 0;
+
+  printk("[tcpevents] total_recorded=%u showing=%d ring_cap=%d\n",
+         tcp_events_total_count(), n, TCP_EVENT_RING_SIZE);
+  for (int i = 0; i < n; i++) {
+    struct tcp_event *e = &kbuf[i];
+    printk("  #%u t_us=%lu cc=%d phase=%d ev=%s cwnd=%u ssth=%u rtt_us=%u kbps=%u :%d->:%d\n",
+           e->seq, e->tick_us, e->cc_algo, e->bbr_state,
+           tcp_ev_name(e->event_type), e->cwnd, e->ssthresh, e->rtt_us,
+           e->delivery_kbps, e->local_port, e->remote_port);
+  }
+  kfree((void *)kbuf);
+}
+
+// Tu kiem thu ring buffer su kien & bo dem FSM (goi qua netstat -E)
+int
+tcp_events_selftest(void)
+{
+  int mbuf_before = mbuf_free_count();
+  struct tcp_fsm_counts fsm;
+  if (tcp_get_fsm_counts(&fsm) < 0)
+    return -1;
+  if (fsm.total_active + fsm.pcb_free + fsm.zombie != 32) {
+    printk("tcp_events_selftest: FSM invariant mismatch active=%u free=%u zombie=%u\n",
+           fsm.total_active, fsm.pcb_free, fsm.zombie);
+    return -1;
+  }
+
+  // Ghi 300 su kien (> TCP_EVENT_RING_SIZE=256) de kiem tra xoay vong
+  const int total_push = TCP_EVENT_RING_SIZE + 44;
+  uint64 base_us = tcp_now_us();
+  for (int i = 0; i < total_push; i++) {
+    uint8 phase = (uint8)(i % 4);
+    uint8 ev = (phase == BBR_STARTUP) ? TCP_EV_BBR_STARTUP :
+               (phase == BBR_DRAIN) ? TCP_EV_BBR_DRAIN :
+               (phase == BBR_PROBE_BW) ? TCP_EV_BBR_PROBE_BW : TCP_EV_BBR_PROBE_RTT;
+    tcp_cc_record_raw(base_us + (uint64)i * 500ULL, 80, 50000 + (i % 8),
+                      CC_BBR, phase, ev, (uint32)((16 + (i % 16)) * TCP_MSS),
+                      65535, 1200 + (uint32)(i % 200), 1000, 640);
+  }
+
+  struct tcp_event *kbuf = (struct tcp_event *)kalloc();
+  if (!kbuf)
+    return -1;
+
+  uint32 cur_seq = 0;
+  int want = tcp_events_start_seq(TCP_EVENT_RING_SIZE, &cur_seq);
+  if (want != TCP_EVENT_RING_SIZE) {
+    printk("tcp_events_selftest: expected %d events, got %d\n",
+           TCP_EVENT_RING_SIZE, want);
+    kfree((void *)kbuf);
+    return -1;
+  }
+
+  // Doc theo lo nho (64 entries/lo) xac minh thu tu tang dan lien tuc sau wrap
+  int total_read = 0;
+  uint32 expected_seq = cur_seq;
+  while (total_read < want) {
+    int remain = want - total_read;
+    int chunk = (remain > 64) ? 64 : remain;
+    int got = tcp_events_copy_batch(cur_seq, kbuf, chunk);
+    if (got <= 0)
+      break;
+    for (int i = 0; i < got; i++) {
+      if (kbuf[i].seq != expected_seq) {
+        printk("tcp_events_selftest: seq gap expected=%u got=%u\n",
+               expected_seq, kbuf[i].seq);
+        kfree((void *)kbuf);
+        return -1;
+      }
+      expected_seq++;
+    }
+    cur_seq = expected_seq;
+    total_read += got;
+  }
+  kfree((void *)kbuf);
+
+  if (total_read != TCP_EVENT_RING_SIZE) {
+    printk("tcp_events_selftest: incomplete batch read %d/%d\n",
+           total_read, TCP_EVENT_RING_SIZE);
+    return -1;
+  }
+
+  // Lam sach du lieu gia lap trong ring nhung giu next_seq tang don dieu
+  acquire(&tcp_ev_ring.lock);
+  tcp_ev_ring.head = 0;
+  tcp_ev_ring.count = 0;
+  release(&tcp_ev_ring.lock);
+
+  struct net_audit audit;
+  net_audit_collect(&audit, 0);
+  if (mbuf_free_count() != mbuf_before || audit.leaked != 0) {
+    printk("tcp_events_selftest: mbuf mismatch before=%d after=%d leaked=%d\n",
+           mbuf_before, mbuf_free_count(), audit.leaked);
+    return -1;
+  }
+
+  printk("tcp_events_selftest: PASS (ring=%d wrapped %d->%d, fsm_active=%u, leaked=0)\n",
+         TCP_EVENT_RING_SIZE, total_push, total_read, fsm.total_active);
+  return 0;
 }

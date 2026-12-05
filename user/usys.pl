@@ -56,3 +56,4 @@ entry("get_cc");
 entry("sendfile");
 entry("memaudit");
 entry("cpucycles");
+entry("tcpevents");

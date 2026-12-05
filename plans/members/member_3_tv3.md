@@ -110,7 +110,53 @@
 
 ---
 
+### TUẦN 7: Live Web Monitoring Dashboard (`/api/metrics` + `index.html`), `tcptrace` Màu & Visual Demo Hội Đồng
+* **Mục tiêu kỹ thuật:** Xây dựng "bộ mặt" trực quan cho toàn hệ thống ngay trên Web Server `xv6-riscv` và terminal console, giúp hội đồng quan sát trực tiếp diễn biến `cwnd`, pha Google BBR, hiệu năng `sendfile` (`rdcycle`) và kiểm toán 512 `mbuf` theo thời gian thực khi trình chiếu.
+
+```mermaid
+flowchart LR
+    T1["TV1: memaudit() & NIC stats"] --> EP["user/httpd.c: GET /api/metrics"]
+    T2["TV2: netstat() & tcpevents()"] --> EP
+    CPU["SYS_cpucycles (#35): sendfile vs read/write"] --> EP
+    EP -->|"JSON Polling 350ms (Keep-Alive)"| UI["user/index.html (4-Panel SVG/Canvas Dashboard)"]
+    T2 --> TRACE["user/tcptrace.c (ANSI Colors + Sparkline)"]
+    UI --> DEMO["scripts/demo1..4.sh Visual Mode"]
+    TRACE --> DEMO
+```
+
+* **Nhiệm vụ cụ thể:**
+  1. **Mở Endpoint Telemetry JSON trên Web Server (`user/httpd.c`):**
+     - Xử lý tuyến `GET /api/metrics`: tổng hợp dữ liệu từ `memaudit()` (TV1), `netstat()` + `tcpevents()` (TV2), `get_loss_rate()`, `get_cc()`, và bộ đếm `cpucycles()` tích lũy của `sendfile` vs `read/write`.
+     - Trả header `Content-Type: application/json`, `Cache-Control: no-store` và giữ `Connection: keep-alive` để trình duyệt polling mỗi 300–500ms mà không sinh hàng loạt socket `TIME_WAIT`.
+  2. **Biến `user/index.html` Thành Live Web Monitoring Dashboard (100% Offline Self-Contained):**
+     - Thiết kế giao diện bằng HTML + CSS + JavaScript + inline SVG/Canvas gọn nhẹ nằm hoàn toàn trong `fs.img` (tuyệt đối không phụ thuộc thư viện/CDN Internet).
+     - Hiển thị đồng thời **4 khung trực quan thời gian thực**:
+       * **Khung 1:** Biểu đồ đường `cwnd`, `ssthresh` & vùng pha Google BBR (`STARTUP`/`DRAIN`/`PROBE_BW`/`PROBE_RTT`).
+       * **Khung 2:** Thanh tiến trình phân bổ 512 `mbuf` (Free / RX / TX / RTX / OOO) và cảnh báo xanh/đỏ `leaked = 0`.
+       * **Khung 3:** Thẻ thông số thông lượng (`KB/s`), `RTT (ms)`, tổng gói TX/RX và bộ đếm gói drop `tx_loss_sim`.
+       * **Khung 4:** Bảng trạng thái TCP FSM (`LISTEN`/`ESTAB`/`TIME_WAIT`), thanh so sánh chu kỳ CPU (`sendfile` vs `read/write`), kèm nút bấm tải kiểm thử `/largefile.bin` trực tiếp trên trang.
+  3. **Nâng cấp `user/tcptrace.c` & Đồng bộ Visual Demo (`scripts/demo1..4.sh`):**
+     - Bổ sung mã màu ANSI + ký tự sparkline `▁▂▃▄▅▆▇█` vào `tcptrace` để vẽ đường `cwnd` trượt theo thời gian ngay trên console QEMU:
+
+     ```text
+     [tcptrace - LIVE] CC: BBR (PROBE_BW) | Loss: 10% | cwnd_hist: ▁▂▃▄▆▇▇▆▇█▇▆▇▇█
+       :20080 <-> 10.0.2.2:54312  [ESTAB]  cwnd=22  ssthresh=32  rtt=14ms  rtx=1
+     ```
+
+     - Cập nhật bộ `scripts/demo1..4.sh` (đặc biệt `demo2_reno_vs_bbr.sh` và `demo3_sendfile_benchmark.sh`) tự động xuất/mở biểu đồ trực quan và hiển thị đường dẫn Live Dashboard `http://127.0.0.1:20080/` trong lúc demo.
+
+---
+
 ## 3. Tiêu Chí Nghiệm Thu (KPIs) Của TV3
+
+### KPIs Bổ Sung Tuần 7 (Web Dashboard & Console TUI)
+| Hạng mục | Chỉ tiêu cần đạt | Cách kiểm chứng |
+| :--- | :--- | :--- |
+| **Endpoint `/api/metrics`** | Phản hồi JSON hợp lệ qua Keep-Alive, không gây leak PCB khi poll 5 phút liên tục | Chạy trình duyệt + `curl` polling `/api/metrics`, đối chiếu `memaudit` |
+| **Live Web Dashboard** | Render mượt 4 khung trên Chrome/Firefox hoàn toàn offline từ `fs.img` | Mở `http://127.0.0.1:20080/` khi chạy `demo2` và `demo3` |
+| **`tcptrace` Màu & Visual Demo** | Hiển thị đúng màu pha BBR/Reno, sparkline không vỡ dòng, script demo tự xuất đồ thị | Chạy `demo2_reno_vs_bbr.sh` và kiểm tra terminal + HTML/PNG đầu ra |
+
+### KPIs Nền Tảng (Tuần 1 – Tuần 6)
 
 | Hạng mục | Chỉ tiêu định lượng | Phương pháp đo lường |
 | :--- | :--- | :--- |

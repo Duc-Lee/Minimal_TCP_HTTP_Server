@@ -129,6 +129,22 @@ struct tcp_options {
 #define BBR_PROBE_BW  2
 #define BBR_PROBE_RTT 3
 
+// ma su kien telemetry TCP & kich thuoc ring buffer (tuan 7 - TV2)
+#define TCP_EVENT_RING_SIZE 256
+#define TCP_FSM_NUM_STATES  11
+
+#define TCP_EV_INIT          0
+#define TCP_EV_SLOW_START    1
+#define TCP_EV_CONG_AVOID    2
+#define TCP_EV_FAST_RETX     3
+#define TCP_EV_PARTIAL_ACK   4
+#define TCP_EV_RECOVERY_EXIT 5
+#define TCP_EV_TIMEOUT       6
+#define TCP_EV_BBR_STARTUP   7
+#define TCP_EV_BBR_DRAIN     8
+#define TCP_EV_BBR_PROBE_BW  9
+#define TCP_EV_BBR_PROBE_RTT 10
+
 // bo dem goi tin mbuf
 struct mbuf {
   struct mbuf *next;           // moc noi vao queue
@@ -365,6 +381,37 @@ struct net_audit {
 
 #define NETAUDIT_FLUSH_ARP 0x1 // xoa sach bang arp truoc khi kiem toan
 
+// tuan 7 (TV2): ring buffer su kien cwnd & phan bo 11 trang thai TCP FSM
+#ifndef _STRUCT_TCP_EVENT_
+#define _STRUCT_TCP_EVENT_
+struct tcp_event {
+  uint64 tick_us;       // moc thoi gian microsecond (tcp_now_us)
+  uint32 seq;           // so thu tu su kien don dieu (1, 2, 3...)
+  uint32 cwnd;          // cua so tac nghen (bytes)
+  uint32 ssthresh;      // nguong slow start (bytes)
+  uint32 rtt_us;        // mau rtt gan nhat (us)
+  uint32 delivery_kbps; // toc do chuyen phat (KB/s)
+  uint16 local_port;
+  uint16 remote_port;
+  uint8  cc_algo;       // CC_RENO / CC_BBR / CC_BASIC
+  uint8  bbr_state;     // BBR_STARTUP..BBR_PROBE_RTT
+  uint8  event_type;    // TCP_EV_*
+  uint8  pad;
+  uint32 min_rtt_us;    // min_rtt trong cua so truot 10s (us)
+};
+#endif
+
+#ifndef _STRUCT_TCP_FSM_COUNTS_
+#define _STRUCT_TCP_FSM_COUNTS_
+struct tcp_fsm_counts {
+  uint32 counts[TCP_FSM_NUM_STATES]; // chi so 0..10 khop enum tcp_state_t
+  uint32 total_active;               // tong PCB khac TCP_CLOSED
+  uint32 pcb_free;                   // so PCB ranh trong free_list
+  uint32 zombie;                     // PCB CLOSED, sock == 0, khong trong free_list
+  uint32 total_events;               // tong su kien cwnd da ghi nhan tu luc boot
+};
+#endif
+
 #define RINGBUF_SIZE 4096
 
 // ring buffer cho socket
@@ -412,6 +459,7 @@ struct tcp_pcb *tcp_lookup(uint32 src_ip, uint16 src_port, uint32 dst_ip,
 void tcp_update_rto(struct tcp_pcb *pcb, uint32 rtt_msec);
 void tcp_recalc_rto(struct tcp_pcb *pcb);
 int  tcp_get_stats(struct tcp_stat *stats, int max_entries);
+int  tcp_get_fsm_counts(struct tcp_fsm_counts *fsm);
 void tcp_dump_stats(void);
 
 void tcp_input(struct mbuf *m, uint32 src_ip, uint32 dst_ip);
@@ -445,15 +493,21 @@ uint32 tcp_get_min_rtt_us(struct tcp_pcb *pcb);
 int    tcp_min_rtt_expired(struct tcp_pcb *pcb, uint64 now_us);
 void   tcp_timer_selftest(void);
 
-// kiem soat tac nghen (kernel/tcp_cc.c)
-void tcp_cc_init(struct tcp_pcb *pcb);
-void tcp_cc_on_ack(struct tcp_pcb *pcb, uint32 ack);
-void tcp_cc_on_dup_ack(struct tcp_pcb *pcb, uint32 ack);
-void tcp_cc_on_timeout(struct tcp_pcb *pcb);
-void tcp_fast_retransmit(struct tcp_pcb *pcb);
-int  tcp_set_cc_algo(int algo);
-int  tcp_get_cc_algo(void);
-void tcp_pcb_update_cc(int algo);
+// kiem soat tac nghen & event ring buffer (kernel/tcp_cc.c)
+void   tcp_cc_event_init(void);
+void   tcp_cc_init(struct tcp_pcb *pcb);
+void   tcp_cc_on_ack(struct tcp_pcb *pcb, uint32 ack);
+void   tcp_cc_on_dup_ack(struct tcp_pcb *pcb, uint32 ack);
+void   tcp_cc_on_timeout(struct tcp_pcb *pcb);
+void   tcp_fast_retransmit(struct tcp_pcb *pcb);
+int    tcp_set_cc_algo(int algo);
+int    tcp_get_cc_algo(void);
+void   tcp_pcb_update_cc(int algo);
+int    tcp_events_start_seq(int max_events, uint32 *start_seq_out);
+int    tcp_events_copy_batch(uint32 cur_seq, struct tcp_event *out, int batch_cap);
+uint32 tcp_events_total_count(void);
+void   tcp_dump_events(void);
+int    tcp_events_selftest(void);
 
 // ringbuf api (kernel/ringbuf.c)
 void ringbuf_init(struct ringbuf *rb);

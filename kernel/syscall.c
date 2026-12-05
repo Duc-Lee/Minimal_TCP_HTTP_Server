@@ -116,6 +116,7 @@ extern uint64 sys_get_cc(void);
 extern uint64 sys_sendfile(void);
 extern uint64 sys_memaudit(void);
 extern uint64 sys_cpucycles(void);
+extern uint64 sys_tcpevents(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
@@ -156,6 +157,7 @@ static uint64 (*syscalls[])(void) = {
   [SYS_sendfile]      = sys_sendfile,
   [SYS_memaudit]      = sys_memaudit,
   [SYS_cpucycles]     = sys_cpucycles,
+  [SYS_tcpevents]     = sys_tcpevents,
   // clang-format on
 };
 

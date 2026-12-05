@@ -34,3 +34,4 @@
 #define SYS_sendfile      33
 #define SYS_memaudit      34
 #define SYS_cpucycles     35
+#define SYS_tcpevents     36

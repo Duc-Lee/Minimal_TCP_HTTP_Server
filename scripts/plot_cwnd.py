@@ -1,70 +1,224 @@
 import argparse
+import html
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 
 
-def parse_log(filepath):
-    # trich xuat thong so cwnd, ssthresh tu file log (ho tro ca Reno, BBR va Basic)
-    if not os.path.exists(filepath):
-        print(f"Error: file '{filepath}' khong ton tai")
-        sys.exit(1)
+PHASE_COLORS = {
+    "STARTUP": ("#dcfce7", "#15803d"),
+    "DRAIN": ("#fef3c7", "#b45309"),
+    "PROBE_BW": ("#dbeafe", "#1d4ed8"),
+    "PROBE_RTT": ("#f3e8ff", "#7e22ce"),
+}
 
-    pattern = re.compile(
-        r"(?:\[CWND\]\s+tick=(\d+)\s+event=(\S+)|cwnd:\s+t=(\d+)\s+(\S+))\s+cwnd=(\d+)\s+ssthresh=(\d+)"
-    )
+SERIES_PALETTE = [
+    ("#1f77b4", "#174f78"),  # Blue (BBR / primary)
+    ("#ff7f0e", "#b35000"),  # Orange (Reno)
+    ("#6b7280", "#374151"),  # Gray (Basic)
+    ("#10b981", "#047857"),  # Emerald
+]
 
-    events = []
-    cwnds = []
-    ssthreshs = []
-    fr_indices = []
-    fr_cwnds = []
-    to_indices = []
-    to_cwnds = []
+
+def _normalize_phase(ev, bbr_state=None):
+    if bbr_state is not None:
+        return {0: "STARTUP", 1: "DRAIN", 2: "PROBE_BW", 3: "PROBE_RTT"}.get(bbr_state)
+    ev_u = (ev or "").upper()
+    for ph in ("STARTUP", "DRAIN", "PROBE_BW", "PROBE_RTT"):
+        if ph in ev_u:
+            return ph
+    return None
+
+
+def _build_trace_dict(
+    events,
+    cwnds,
+    ssthreshs,
+    ticks,
+    t_us,
+    rtts_us,
+    kbps_list,
+    phases,
+    cc_algo=None,
+):
+    fr_indices, fr_cwnds = [], []
+    to_indices, to_cwnds = [], []
     is_bbr = False
+    is_basic = False
 
-    with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
-        for line in f:
-            m = pattern.search(line)
-            if not m:
-                continue
+    for idx, (ev, c) in enumerate(zip(events, cwnds)):
+        if ev.startswith("BBR_") or phases[idx] is not None:
+            is_bbr = True
+        if ev.startswith("BASIC_"):
+            is_basic = True
+        if ev in ("FAST_RETRANSMIT", "FAST_RETX", "BBR_FAST_RETX"):
+            fr_indices.append(idx)
+            fr_cwnds.append(c)
+        elif ev in ("TIMEOUT", "BBR_TIMEOUT", "BASIC_TIMEOUT"):
+            to_indices.append(idx)
+            to_cwnds.append(c)
 
-            ev = m.group(2) if m.group(1) is not None else m.group(4)
-            c = int(m.group(5))
-            s = int(m.group(6))
+    if cc_algo is None:
+        cc_algo = "BBR" if is_bbr else ("Basic" if is_basic else "Reno")
 
-            if ev.startswith("BBR_"):
-                is_bbr = True
+    # Chuan hoa truc thoi gian tuong doi (giay): uu tien t_us (microsecond), fallback ticks (100ms)
+    valid_us = [u for u in t_us if u is not None and u > 0]
+    if len(valid_us) >= 2 and valid_us[-1] > valid_us[0]:
+        t0 = valid_us[0]
+        rel_s = [((u - t0) / 1_000_000.0) if (u is not None and u >= t0) else 0.0 for u in t_us]
+    elif len(ticks) >= 2 and max(ticks) > min(ticks):
+        t0 = ticks[0]
+        rel_s = [max(0.0, (tk - t0) * 0.1) for tk in ticks]
+    else:
+        rel_s = [float(i) for i in range(len(cwnds))]
 
-            idx = len(cwnds)
-            cwnds.append(c)
-            ssthreshs.append(s)
-            events.append(ev)
-
-            if ev in ("FAST_RETRANSMIT", "FAST_RETX", "BBR_FAST_RETX"):
-                fr_indices.append(idx)
-                fr_cwnds.append(c)
-            elif ev in ("TIMEOUT", "BBR_TIMEOUT", "BASIC_TIMEOUT"):
-                to_indices.append(idx)
-                to_cwnds.append(c)
-
-    if not cwnds:
-        print(f"Error: khong tim thay du lieu cwnd trong '{filepath}'")
-        sys.exit(1)
+    duration_s = rel_s[-1] if rel_s else 0.0
+    nz_kbps = sorted(k for k in kbps_list if k > 0)
+    if nz_kbps:
+        mid = len(nz_kbps) // 2
+        avg_kbps = float(nz_kbps[mid]) if (len(nz_kbps) % 2) else (nz_kbps[mid - 1] + nz_kbps[mid]) / 2.0
+    else:
+        avg_kbps = 0.0
 
     return {
         "events": events,
         "cwnds": cwnds,
         "ssthreshs": ssthreshs,
+        "ticks": ticks,
+        "t_us": t_us,
+        "rel_s": rel_s,
+        "rtt_us": rtts_us,
+        "kbps": kbps_list,
+        "phases": phases,
         "fr_indices": fr_indices,
         "fr_cwnds": fr_cwnds,
         "to_indices": to_indices,
         "to_cwnds": to_cwnds,
-        "is_bbr": is_bbr,
+        "is_bbr": is_bbr or cc_algo == "BBR",
+        "cc_algo": cc_algo,
+        "duration_s": duration_s,
+        "avg_kbps": avg_kbps,
     }
+
+
+def parse_json_events(payload, cc_hint=None):
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+    items = payload.get("events") or payload.get("samples") or []
+    events, cwnds, ssthreshs = [], [], []
+    ticks, t_us, rtts_us, kbps_list, phases = [], [], [], [], []
+    detected_cc = cc_hint or payload.get("cc_name")
+
+    for idx, item in enumerate(items):
+        ev = str(item.get("ev") or item.get("event") or "TRACE")
+        cc = item.get("cc") or detected_cc
+        if cc == "BBR" and not ev.startswith("BBR_") and item.get("phase"):
+            ph = str(item["phase"])
+            if ev == "INIT":
+                ev = f"BBR_{ph}"
+        events.append(ev)
+        cwnds.append(int(item.get("cwnd", 0)))
+        ssthreshs.append(int(item.get("ssthresh", 65535)))
+
+        tu = int(item.get("t_us", 0) or 0)
+        if tu == 0 and item.get("t"):
+            tu = int(item["t"]) * 1000
+        t_us.append(tu)
+        ticks.append(int(tu // 100_000) if tu > 0 else idx)
+        rtts_us.append(int(item.get("rtt_us", 0) or 0))
+        kbps_list.append(int(item.get("kbps", 0) or 0))
+
+        ph_raw = item.get("phase")
+        ph = _normalize_phase(ev if not ph_raw else str(ph_raw)) if (cc == "BBR" or ph_raw in ("STARTUP", "DRAIN", "PROBE_BW", "PROBE_RTT")) else None
+        if cc != "BBR" and not ev.startswith("BBR_"):
+            ph = None
+        phases.append(ph)
+        if cc and not detected_cc:
+            detected_cc = cc
+
+    if not cwnds:
+        return None
+    return _build_trace_dict(
+        events, cwnds, ssthreshs, ticks, t_us, rtts_us, kbps_list, phases, cc_algo=detected_cc
+    )
+
+
+def parse_log(filepath, fail_on_empty=True, cc_hint=None):
+    # Trich xuat cwnd, ssthresh, rtt_us, kbps, pha BBR va moc t_us tu log UART hoac JSON
+    if not os.path.exists(filepath):
+        if fail_on_empty:
+            print(f"Error: file '{filepath}' khong ton tai")
+            sys.exit(1)
+        return None
+
+    with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
+        text = f.read()
+
+    stripped = text.strip()
+    if stripped.startswith("{") or stripped.startswith("["):
+        try:
+            obj = json.loads(stripped)
+            if isinstance(obj, list):
+                obj = {"events": obj}
+            data = parse_json_events(obj, cc_hint=cc_hint)
+            if data:
+                return data
+        except json.JSONDecodeError:
+            pass
+
+    pattern = re.compile(
+        r"(?:\[CWND\]\s+tick=(\d+)\s+event=(\S+)|cwnd:\s+t=(\d+)\s+(\S+))\s+cwnd=(\d+)\s+ssthresh=(\d+)"
+    )
+    kv_rtt = re.compile(r"\brtt_us=(\d+)")
+    kv_kbps = re.compile(r"\bkbps=(\d+)")
+    kv_phase = re.compile(r"\bphase=(\d+)")
+    kv_tus = re.compile(r"\bt_us=(\d+)")
+
+    events, cwnds, ssthreshs = [], [], []
+    ticks, t_us, rtts_us, kbps_list, phases = [], [], [], [], []
+
+    for line in text.splitlines():
+        m = pattern.search(line)
+        if not m:
+            continue
+        tk = int(m.group(1) if m.group(1) is not None else m.group(3))
+        ev = m.group(2) if m.group(1) is not None else m.group(4)
+        c = int(m.group(5))
+        s = int(m.group(6))
+
+        mrtt = kv_rtt.search(line)
+        mkbps = kv_kbps.search(line)
+        mph = kv_phase.search(line)
+        mtus = kv_tus.search(line)
+
+        events.append(ev)
+        cwnds.append(c)
+        ssthreshs.append(s)
+        ticks.append(tk)
+        t_us.append(int(mtus.group(1)) if mtus else 0)
+        rtts_us.append(int(mrtt.group(1)) if mrtt else 0)
+        kbps_list.append(int(mkbps.group(1)) if mkbps else 0)
+
+        ph_num = int(mph.group(1)) if mph else None
+        is_bbr_line = ev.startswith("BBR_") or cc_hint == "BBR"
+        ph = _normalize_phase(ev, ph_num if is_bbr_line else None)
+        phases.append(ph)
+
+    if not cwnds:
+        if fail_on_empty:
+            print(f"Error: khong tim thay du lieu cwnd trong '{filepath}'")
+            sys.exit(1)
+        return None
+
+    return _build_trace_dict(
+        events, cwnds, ssthreshs, ticks, t_us, rtts_us, kbps_list, phases, cc_algo=cc_hint
+    )
 
 
 def _load_fonts():
@@ -82,8 +236,8 @@ def _load_fonts():
     bold = next((p for p in bold_paths if os.path.exists(p)), None)
     if reg and bold:
         return (
-            ImageFont.truetype(bold, 18),
-            ImageFont.truetype(reg, 13),
+            ImageFont.truetype(bold, 17),
+            ImageFont.truetype(reg, 12),
             ImageFont.truetype(reg, 11),
         )
     dft = ImageFont.load_default()
@@ -111,13 +265,68 @@ def _draw_dashed_line(draw, p1, p2, fill, width=2, dash=8, gap=5):
         )
 
 
+def _extract_phase_spans(data, x_coords):
+    # Nhom cac doan pha BBR lien tiep thanh dải to nen [(x0, x1, phase), ...]
+    phases = data.get("phases") or []
+    spans = []
+    if not any(phases) or len(x_coords) != len(phases):
+        return spans
+    cur_ph = phases[0]
+    start_idx = 0
+    for idx in range(1, len(phases)):
+        if phases[idx] != cur_ph:
+            if cur_ph in PHASE_COLORS:
+                x0 = x_coords[start_idx]
+                x1 = x_coords[idx]
+                spans.append((x0, max(x0 + 2, x1), cur_ph))
+            cur_ph = phases[idx]
+            start_idx = idx
+    if cur_ph in PHASE_COLORS and x_coords:
+        x0 = x_coords[start_idx]
+        x1 = x_coords[-1]
+        spans.append((x0, max(x0 + 2, x1), cur_ph))
+    return spans
+
+
+def _draw_phase_bands(draw, spans, mt, ph, f_tick, label_bands=True):
+    labeled = set()
+    for x0, x1, phase in spans:
+        bg_col, fg_col = PHASE_COLORS[phase]
+        draw.rectangle([x0, mt, x1, mt + ph], fill=bg_col)
+        draw.line([(x0, mt), (x0, mt + ph)], fill=fg_col, width=1)
+        if label_bands and (x1 - x0) >= 48 and phase not in labeled:
+            draw.text((x0 + 4, mt + 4), phase, fill=fg_col, font=f_tick)
+            labeled.add(phase)
+
+
+def _draw_axes_grid(draw, box, max_y, max_x, y_ticks, x_ticks, f_tick, y_unit="", x_fmt=None):
+    ml, mt, pw, ph = box
+    for i in range(y_ticks + 1):
+        yv = max_y * i / y_ticks
+        y = mt + ph - (yv / max_y) * ph
+        _draw_dashed_line(draw, (ml, y), (ml + pw, y), "#dddddd", width=1, dash=5, gap=4)
+        lbl = f"{int(round(yv))}{y_unit}"
+        bbox = draw.textbbox((0, 0), lbl, font=f_tick)
+        draw.text((ml - (bbox[2] - bbox[0]) - 8, y - 6), lbl, fill="#333333", font=f_tick)
+
+    for i in range(x_ticks + 1):
+        frac = i / x_ticks
+        x = ml + frac * pw
+        _draw_dashed_line(draw, (x, mt), (x, mt + ph), "#e8e8e8", width=1, dash=5, gap=4)
+        xv = max_x * frac
+        lbl = x_fmt(xv) if x_fmt else f"{int(round(xv))}"
+        bbox = draw.textbbox((0, 0), lbl, font=f_tick)
+        draw.text((x - (bbox[2] - bbox[0]) / 2, mt + ph + 6), lbl, fill="#333333", font=f_tick)
+
+    draw.rectangle([ml, mt, ml + pw, mt + ph], outline="#333333", width=2)
+
+
 def _plot_with_pil(data, output_png, title):
     from PIL import Image, ImageDraw
 
-    W, H = 1040, 540
-    ML, MR, MT, MB = 92, 36, 56, 62
-    PW = W - ML - MR
-    PH = H - MT - MB
+    W, H = 1080, 560
+    ML, MR, MT, MB = 92, 36, 58, 64
+    PW, PH = W - ML - MR, H - MT - MB
 
     img = Image.new("RGB", (W, H), "#ffffff")
     draw = ImageDraw.Draw(img)
@@ -130,32 +339,19 @@ def _plot_with_pil(data, output_png, title):
     max_y = int(((max_y + 4999) // 5000) * 5000)
 
     def px(idx):
-        if n <= 1:
-            return ML
-        return ML + (idx / (n - 1)) * PW
+        return ML if n <= 1 else ML + (idx / (n - 1)) * PW
 
     def py(val):
         return MT + PH - (val / max_y) * PH
 
-    # Grid va truc
-    for i in range(6):
-        yv = int(max_y * i / 5)
-        y = py(yv)
-        _draw_dashed_line(draw, (ML, y), (ML + PW, y), "#dddddd", width=1, dash=5, gap=4)
-        lbl = f"{yv}"
-        bbox = draw.textbbox((0, 0), lbl, font=f_tick)
-        draw.text((ML - (bbox[2] - bbox[0]) - 8, y - 7), lbl, fill="#333333", font=f_tick)
+    # To vung nen 4 pha BBR truoc khi ve luoi
+    x_coords = [px(i) for i in range(n)]
+    spans = _extract_phase_spans(data, x_coords) if data.get("is_bbr") else []
+    if spans:
+        _draw_phase_bands(draw, spans, MT, PH, f_tick, label_bands=True)
 
     xticks = min(8, max(2, n - 1))
-    for i in range(xticks + 1):
-        xv = int(round((n - 1) * i / xticks)) if n > 1 else 0
-        x = px(xv)
-        _draw_dashed_line(draw, (x, MT), (x, MT + PH), "#e5e5e5", width=1, dash=5, gap=4)
-        lbl = str(xv)
-        bbox = draw.textbbox((0, 0), lbl, font=f_tick)
-        draw.text((x - (bbox[2] - bbox[0]) / 2, MT + PH + 8), lbl, fill="#333333", font=f_tick)
-
-    draw.rectangle([ML, MT, ML + PW, MT + PH], outline="#333333", width=2)
+    _draw_axes_grid(draw, (ML, MT, PW, PH), max_y, max(1, n - 1), 5, xticks, f_tick)
 
     # Tieu de va nhan truc
     tb = draw.textbbox((0, 0), title, font=f_title)
@@ -175,29 +371,37 @@ def _plot_with_pil(data, output_png, title):
     if len(cw_pts) >= 2:
         draw.line(cw_pts, fill="#1f77b4", width=3)
 
-    # Diem Fast Retransmit (cham tron do)
+    # Diem Fast Retransmit (cham tron do) & RTO Timeout (hinh vuong tim)
+    last_fr_lbl_x = -999
     for idx, val in zip(data["fr_indices"], data["fr_cwnds"]):
         x, y = px(idx), py(val)
-        r = 5
-        draw.ellipse([x - r, y - r, x + r, y + r], fill="#d62728", outline="#ffffff", width=1)
+        draw.ellipse([x - 5, y - 5, x + 5, y + 5], fill="#d62728", outline="#ffffff", width=1)
+        if x - last_fr_lbl_x >= 60 and last_fr_lbl_x < 0:
+            draw.text((x + 6, max(MT + 2, y - 14)), "FR", fill="#b91c1c", font=f_tick)
+            last_fr_lbl_x = x
 
-    # Diem Timeout (hinh vuong tim)
+    last_to_lbl_x = -999
     for idx, val in zip(data["to_indices"], data["to_cwnds"]):
         x, y = px(idx), py(val)
-        r = 5
-        draw.rectangle([x - r, y - r, x + r, y + r], fill="#9467bd", outline="#ffffff", width=1)
+        draw.rectangle([x - 5, y - 5, x + 5, y + 5], fill="#9467bd", outline="#ffffff", width=1)
+        if x - last_to_lbl_x >= 180:
+            draw.text((x + 6, max(MT + 2, y - 14)), "RTO", fill="#6b21a8", font=f_tick)
+            last_to_lbl_x = x
 
     # Hop chu giai (Legend)
     items = [("cwnd", "line", "#1f77b4"), ("ssthresh", "dash", "#ff7f0e")]
     if data["fr_indices"]:
-        items.append(("Fast Retransmit", "dot", "#d62728"))
+        items.append((f"Fast Retx ({len(data['fr_indices'])})", "dot", "#d62728"))
     if data["to_indices"]:
-        items.append(("RTO Timeout", "sq", "#9467bd"))
+        items.append((f"RTO Timeout ({len(data['to_indices'])})", "sq", "#9467bd"))
+    for ph_name, (_, fg_col) in PHASE_COLORS.items():
+        if any(p == ph_name for p in data.get("phases", [])):
+            items.append((ph_name, "band", PHASE_COLORS[ph_name][0]))
 
-    lx = ML + PW - 188
+    lx = ML + PW - 208
     ly = MT + 12
     lh = 20 * len(items) + 12
-    draw.rectangle([lx, ly, lx + 178, ly + lh], fill="#ffffff", outline="#bbbbbb", width=1)
+    draw.rectangle([lx, ly, lx + 198, ly + lh], fill="#ffffff", outline="#bbbbbb", width=1)
     for k, (name, kind, col) in enumerate(items):
         cy = ly + 16 + k * 20
         if kind == "line":
@@ -206,8 +410,10 @@ def _plot_with_pil(data, output_png, title):
             _draw_dashed_line(draw, (lx + 10, cy), (lx + 34, cy), col, width=2, dash=6, gap=4)
         elif kind == "dot":
             draw.ellipse([lx + 18, cy - 4, lx + 26, cy + 4], fill=col)
-        else:
+        elif kind == "sq":
             draw.rectangle([lx + 18, cy - 4, lx + 26, cy + 4], fill=col)
+        else:
+            draw.rectangle([lx + 12, cy - 5, lx + 32, cy + 5], fill=col, outline="#999999")
         draw.text((lx + 42, cy - 7), name, fill="#222222", font=f_tick)
 
     img.save(output_png, format="PNG")
@@ -215,7 +421,7 @@ def _plot_with_pil(data, output_png, title):
 
 
 def _write_svg(data, output_svg, title):
-    W, H = 1000, 500
+    W, H = 1040, 520
     ML, MR, MT, MB = 85, 30, 50, 55
     PW, PH = W - ML - MR, H - MT - MB
     cwnds = data["cwnds"]
@@ -230,15 +436,23 @@ def _write_svg(data, output_svg, title):
     def py(val):
         return MT + PH - (val / max_y) * PH
 
+    x_coords = [px(i) for i in range(n)]
+    spans = _extract_phase_spans(data, x_coords) if data.get("is_bbr") else []
     cw_poly = " ".join(f"{px(i):.1f},{py(cwnds[i]):.1f}" for i in range(n))
     ss_poly = " ".join(f"{px(i):.1f},{py(ssthreshs[i]):.1f}" for i in range(n))
 
     lines = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">',
         f'<rect width="{W}" height="{H}" fill="#ffffff"/>',
-        f'<text x="{W/2}" y="28" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="bold">{title}</text>',
-        f'<rect x="{ML}" y="{MT}" width="{PW}" height="{PH}" fill="none" stroke="#333" stroke-width="1.5"/>',
+        f'<text x="{W/2}" y="28" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="bold">{html.escape(title)}</text>',
     ]
+    for x0, x1, phase in spans:
+        bg_col, fg_col = PHASE_COLORS[phase]
+        lines.append(f'<rect x="{x0:.1f}" y="{MT}" width="{x1-x0:.1f}" height="{PH}" fill="{bg_col}" opacity="0.85"/>')
+        if (x1 - x0) >= 48:
+            lines.append(f'<text x="{x0+4:.1f}" y="{MT+14}" font-family="sans-serif" font-size="10" fill="{fg_col}">{phase}</text>')
+
+    lines.append(f'<rect x="{ML}" y="{MT}" width="{PW}" height="{PH}" fill="none" stroke="#333" stroke-width="1.5"/>')
     for i in range(6):
         yv = int(max_y * i / 5)
         y = py(yv)
@@ -257,6 +471,596 @@ def _write_svg(data, output_svg, title):
     with open(output_svg, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
     print(f"Saved plot: {output_svg}")
+
+
+def _choose_series_color(label, idx):
+    up = label.upper()
+    if "BBR" in up:
+        return ("#1f77b4", "#174f78")
+    if "RENO" in up:
+        return ("#ff7f0e", "#b35000")
+    if "BASIC" in up:
+        return ("#6b7280", "#374151")
+    return SERIES_PALETTE[idx % len(SERIES_PALETTE)]
+
+
+def _series_x_values(data, align="auto"):
+    rel_s = data["rel_s"]
+    has_time = len(rel_s) >= 2 and data["duration_s"] > 0.05
+    if align == "progress" or (align == "auto" and not has_time):
+        n = len(data["cwnds"])
+        return [100.0 * i / max(1, n - 1) for i in range(n)], False
+    return rel_s, True
+
+
+def _clip_xy(xs, ys, max_x):
+    pts_x, pts_y = [], []
+    for i, (x, y) in enumerate(zip(xs, ys)):
+        if x <= max_x:
+            pts_x.append(x)
+            pts_y.append(y)
+        else:
+            if i > 0 and pts_x:
+                x0, y0 = xs[i - 1], ys[i - 1]
+                if x > x0:
+                    frac = (max_x - x0) / (x - x0)
+                    pts_x.append(max_x)
+                    pts_y.append(y0 + frac * (y - y0))
+            break
+    return pts_x, pts_y
+
+
+def plot_comparison(
+    series_list,
+    output_png,
+    title="TCP Basic vs TCP Reno vs Google BBR Comparison (10% Loss)",
+    align="auto",
+    show_gui=True,
+    show_terminal=False,
+    term_width=0,
+):
+    # Ve bieu do chong nhieu thuat toan: Top=cwnd + BBR phase shading, Bottom=Throughput KB/s
+    from PIL import Image, ImageDraw
+
+    W, H = 1160, 720
+    ML, MR = 112, 36
+    MT1, PH1 = 62, 340
+    GAP = 54
+    MT2, PH2 = MT1 + PH1 + GAP, 180
+    PW = W - ML - MR
+
+    img = Image.new("RGB", (W, H), "#ffffff")
+    draw = ImageDraw.Draw(img)
+    f_title, f_label, f_tick = _load_fonts()
+
+    # Tieu de
+    tb = draw.textbbox((0, 0), title, font=f_title)
+    draw.text(((W - (tb[2] - tb[0])) / 2, 16), title, fill="#111111", font=f_title)
+
+    # Tinh truc X va truc Y chung
+    x_arrays = []
+    use_seconds = True
+    for _, data in series_list:
+        xs, is_sec = _series_x_values(data, align=align)
+        x_arrays.append(xs)
+        if not is_sec:
+            use_seconds = False
+
+    if not use_seconds:
+        x_arrays = [
+            [100.0 * i / max(1, len(d["cwnds"]) - 1) for i in range(len(d["cwnds"]))]
+            for _, d in series_list
+        ]
+
+    raw_max_x = max((max(xs) if xs else 1.0) for xs in x_arrays)
+    max_x = raw_max_x if raw_max_x > 0 else 1.0
+    stalled_note = None
+    if use_seconds and len(series_list) >= 2:
+        non_basic = [
+            max(xs) for (lbl, _), xs in zip(series_list, x_arrays)
+            if "BASIC" not in lbl.upper() and xs
+        ]
+        if non_basic:
+            comp_max = max(non_basic)
+            if comp_max > 0 and max_x > comp_max * 2.2:
+                max_x = max(5.0, round(comp_max * 1.15, 1))
+                stalled_note = f"Basic (22.4KB co dinh) tiep tuc treo RTO toi >{raw_max_x:.0f}s ->"
+
+    max_cwnd = max(max(d["cwnds"]) for _, d in series_list)
+    max_cwnd = max(65535, int(((max_cwnd + 4999) // 5000) * 5000))
+    max_kbps = max((max(d["kbps"]) if d["kbps"] else 0) for _, d in series_list)
+    has_kbps = max_kbps > 0
+    if not has_kbps:
+        # Neu log cu khong co cot kbps, hien thi ssthresh/cwnd ratio hoac fallback 1000 KB/s
+        max_kbps = 1000
+    else:
+        max_kbps = max(200, int(((max_kbps + 99) // 100) * 100))
+
+    def map_x(val):
+        return ML + min(1.0, max(0.0, val / max_x)) * PW
+
+    def map_y1(val):
+        return MT1 + PH1 - (val / max_cwnd) * PH1
+
+    def map_y2(val):
+        return MT2 + PH2 - (val / max_kbps) * PH2
+
+    # Ve dải pha BBR phia sau neu co BBR trong tap so sanh
+    for (lbl, data), xs in zip(series_list, x_arrays):
+        if data.get("is_bbr"):
+            x_px = [map_x(x) for x in xs]
+            spans = _extract_phase_spans(data, x_px)
+            _draw_phase_bands(draw, spans, MT1, PH1, f_tick, label_bands=True)
+            break
+
+    x_fmt = (lambda v: f"{v:.1f}s") if use_seconds else (lambda v: f"{v:.0f}%")
+    _draw_axes_grid(draw, (ML, MT1, PW, PH1), max_cwnd, max_x, 5, 8, f_tick, x_fmt=x_fmt)
+    _draw_axes_grid(draw, (ML, MT2, PW, PH2), max_kbps, max_x, 4, 8, f_tick, x_fmt=x_fmt)
+
+    draw.text((12, MT1 + PH1 / 2 - 12), "cwnd (B)", fill="#222222", font=f_label)
+    draw.text((12, MT2 + PH2 / 2 - 12), "Rate KB/s" if has_kbps else "RTT (ms)", fill="#222222", font=f_label)
+    draw.text((ML + 6, MT1 - 18), "1. Bien thien Cửa sổ Tắc nghẽn cwnd (co to vung pha BBR)", fill="#111827", font=f_label)
+    sub2 = "2. Toc do chuyen phat tuc thoi (Delivery Rate KB/s)" if has_kbps else "2. Mat do su kien RTT (ms)"
+    draw.text((ML + 6, MT2 - 18), sub2, fill="#111827", font=f_label)
+
+    # Ve duong cong & su kien cua tung thuat toan (clip theo max_x)
+    for idx, ((lbl, data), xs) in enumerate(zip(series_list, x_arrays)):
+        col, _ = _choose_series_color(lbl, idx)
+        cxs, cys = _clip_xy(xs, data["cwnds"], max_x)
+        pts1 = [(map_x(x), map_y1(c)) for x, c in zip(cxs, cys)]
+        if len(pts1) >= 2:
+            draw.line(pts1, fill=col, width=3)
+
+        # Marker Fast Retx & Timeout
+        for i_ev, val in zip(data["fr_indices"], data["fr_cwnds"]):
+            if xs[i_ev] > max_x:
+                continue
+            mx, my = map_x(xs[i_ev]), map_y1(val)
+            draw.ellipse([mx - 4, my - 4, mx + 4, my + 4], fill="#d62728", outline="#ffffff", width=1)
+        for i_ev, val in zip(data["to_indices"], data["to_cwnds"]):
+            if xs[i_ev] > max_x:
+                continue
+            mx, my = map_x(xs[i_ev]), map_y1(val)
+            draw.rectangle([mx - 4, my - 4, mx + 4, my + 4], fill="#9467bd", outline="#ffffff", width=1)
+
+        if has_kbps:
+            nz_pairs = [(x, k) for x, k in zip(xs, data["kbps"]) if k > 0]
+            kxs, kys = _clip_xy([p[0] for p in nz_pairs], [p[1] for p in nz_pairs], max_x)
+            pts2 = [(map_x(x), map_y2(k)) for x, k in zip(kxs, kys)]
+            if len(pts2) >= 2:
+                draw.line(pts2, fill=col, width=2)
+        else:
+            rtts_ms = [min(max_kbps, r / 1000.0) for r in data["rtt_us"]]
+            nz_pairs = [(x, r) for x, r in zip(xs, rtts_ms) if r > 0]
+            kxs, kys = _clip_xy([p[0] for p in nz_pairs], [p[1] for p in nz_pairs], max_x)
+            pts2 = [(map_x(x), map_y2(r)) for x, r in zip(kxs, kys)]
+            if len(pts2) >= 2:
+                draw.line(pts2, fill=col, width=2)
+
+    if stalled_note:
+        nb = draw.textbbox((0, 0), stalled_note, font=f_tick)
+        draw.text((ML + PW - (nb[2] - nb[0]) - 8, map_y1(16 * 1400) - 18), stalled_note, fill="#4b5563", font=f_tick)
+
+    # Legend o goc tren phai cua panel 1 (tinh be rong dong chong cat chu)
+    leg_labels = []
+    for k, (lbl, data) in enumerate(series_list):
+        dur = f"{data['duration_s']:.2f}s" if use_seconds and data["duration_s"] > 0 else f"{len(data['cwnds'])} ev"
+        bw = f", med {data['avg_kbps']:.0f} KB/s" if data["avg_kbps"] > 0 else ""
+        leg_labels.append((lbl, f"{lbl} ({dur}{bw})"))
+
+    max_leg_txt = max(
+        draw.textbbox((0, 0), txt, font=f_tick)[2] for _, txt in leg_labels
+    )
+    leg_w = max(290, max_leg_txt + 56)
+    lx = ML + PW - leg_w - 10
+    ly = MT1 + 10
+    lh = 22 * len(series_list) + 46
+    draw.rectangle([lx, ly, lx + leg_w, ly + lh], fill="#ffffff", outline="#bbbbbb", width=1)
+    for k, (_, txt) in enumerate(leg_labels):
+        col, _ = _choose_series_color(leg_labels[k][0], k)
+        cy = ly + 15 + k * 22
+        draw.line([(lx + 10, cy), (lx + 34, cy)], fill=col, width=3)
+        draw.text((lx + 42, cy - 7), txt, fill="#111111", font=f_tick)
+
+    cy_m = ly + 15 + len(series_list) * 22
+    draw.ellipse([lx + 18, cy_m - 4, lx + 26, cy_m + 4], fill="#d62728")
+    draw.text((lx + 42, cy_m - 7), "Fast Retransmit", fill="#333333", font=f_tick)
+    cy_t = cy_m + 18
+    draw.rectangle([lx + 18, cy_t - 4, lx + 26, cy_t + 4], fill="#9467bd")
+    draw.text((lx + 42, cy_t - 7), "RTO Timeout", fill="#333333", font=f_tick)
+
+    # Thanh tom tat chan trang
+    xl = "Thoi gian tuong doi (giay)" if use_seconds else "Tien do chuoi su kien (%)"
+    xb = draw.textbbox((0, 0), xl, font=f_label)
+    draw.text((ML + (PW - (xb[2] - xb[0])) / 2, H - 30), xl, fill="#222222", font=f_label)
+
+    out_dir = os.path.dirname(output_png)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+    img.save(output_png, format="PNG")
+    print(f"Saved comparison plot: {output_png}")
+
+    if show_gui:
+        open_image_viewer(output_png)
+    if show_terminal:
+        print_image_terminal(img, caption=f"{title} ({output_png})", width=term_width)
+
+
+def write_interactive_html(series_list, output_html, title="xv6-riscv TCP Congestion Control Interactive Report"):
+    # Xuat bao cao HTML5 doc lap 100% (nhung JSON + Canvas + hover/zoom/pan + bang su kien)
+    payload = []
+    for idx, (lbl, data) in enumerate(series_list):
+        col, _ = _choose_series_color(lbl, idx)
+        xs_sec, is_sec = _series_x_values(data, align="auto")
+        nz_rtts = [r for r in data["rtt_us"] if r > 0]
+        avg_rtt_ms = (sum(nz_rtts) / len(nz_rtts) / 1000.0) if nz_rtts else 0.0
+        min_rtt_ms = (min(nz_rtts) / 1000.0) if nz_rtts else 0.0
+        payload.append({
+            "label": lbl,
+            "color": col,
+            "cc_algo": data["cc_algo"],
+            "is_bbr": bool(data["is_bbr"]),
+            "duration_s": round(data["duration_s"], 3),
+            "avg_kbps": round(data["avg_kbps"], 1),
+            "avg_rtt_ms": round(avg_rtt_ms, 2),
+            "min_rtt_ms": round(min_rtt_ms, 2),
+            "max_cwnd": max(data["cwnds"]) if data["cwnds"] else 0,
+            "fr_count": len(data["fr_indices"]),
+            "to_count": len(data["to_indices"]),
+            "has_seconds": is_sec,
+            "x_sec": [round(v, 4) for v in xs_sec],
+            "cwnds": data["cwnds"],
+            "ssthreshs": data["ssthreshs"],
+            "rtt_us": data["rtt_us"],
+            "kbps": data["kbps"],
+            "events": data["events"],
+            "phases": data["phases"],
+        })
+
+    data_json = json.dumps(payload, ensure_ascii=True)
+    esc_title = html.escape(title)
+
+    html_doc = f"""<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>{esc_title}</title>
+<style>
+  :root {{ --bg:#0f172a; --card:#1e293b; --line:#334155; --txt:#e2e8f0; --muted:#94a3b8; --acc:#38bdf8; }}
+  * {{ box-sizing:border-box; }}
+  body {{ margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--txt); padding:20px; }}
+  h1 {{ margin:0 0 6px; font-size:20px; }}
+  .sub {{ color:var(--muted); font-size:13px; margin-bottom:16px; }}
+  .grid {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; margin-bottom:16px; }}
+  .card {{ background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }}
+  .card .ttl {{ font-size:13px; font-weight:700; display:flex; align-items:center; gap:8px; margin-bottom:8px; }}
+  .dot {{ width:10px; height:10px; border-radius:50%; display:inline-block; }}
+  .stat {{ display:flex; justify-content:space-between; font-size:12px; margin:3px 0; color:var(--muted); }}
+  .stat b {{ color:var(--txt); }}
+  .toolbar {{ background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:14px; font-size:13px; }}
+  label {{ display:inline-flex; align-items:center; gap:5px; cursor:pointer; }}
+  select, button {{ background:#0f172a; color:var(--txt); border:1px solid var(--line); border-radius:6px; padding:5px 10px; cursor:pointer; font-size:12px; }}
+  button:hover {{ border-color:var(--acc); }}
+  .chart-box {{ position:relative; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:16px; }}
+  canvas {{ width:100%; height:440px; display:block; cursor:crosshair; }}
+  #tooltip {{ position:fixed; pointer-events:none; background:rgba(15,23,42,0.95); border:1px solid var(--acc); border-radius:8px; padding:8px 10px; font-size:12px; display:none; z-index:99; max-width:300px; box-shadow:0 6px 20px rgba(0,0,0,0.45); }}
+  .legend-phases {{ display:flex; gap:12px; flex-wrap:wrap; font-size:11px; color:var(--muted); margin-top:8px; }}
+  .sw {{ display:inline-block; width:12px; height:10px; border-radius:2px; vertical-align:middle; margin-right:4px; }}
+  table {{ width:100%; border-collapse:collapse; font-size:12px; }}
+  th, td {{ padding:6px 8px; border-bottom:1px solid var(--line); text-align:left; }}
+  th {{ color:var(--acc); position:sticky; top:0; background:var(--card); }}
+  .tbl-wrap {{ max-height:260px; overflow:auto; border:1px solid var(--line); border-radius:8px; }}
+</style>
+</head>
+<body>
+  <h1>{esc_title}</h1>
+  <div class="sub">Tuong tac: Cuon chuot de Zoom, keo chuot de Pan, re chuot de xem chi tiet cwnd / ssthresh / RTT / Delivery Rate / BBR Phase</div>
+
+  <div class="grid" id="cards"></div>
+
+  <div class="toolbar">
+    <div id="seriesToggles" style="display:flex;gap:12px;flex-wrap:wrap;"></div>
+    <label><input type="checkbox" id="chkSsthresh" checked> Hien ssthresh</label>
+    <label><input type="checkbox" id="chkPhases" checked> To pha BBR</label>
+    <span>Truc X:
+      <select id="xMode">
+        <option value="time">Thoi gian (s)</option>
+        <option value="progress">Tien do (%)</option>
+        <option value="idx">Event Index</option>
+      </select>
+    </span>
+    <span>Chi so phu:
+      <select id="subMetric">
+        <option value="kbps">Delivery Rate (KB/s)</option>
+        <option value="rtt">RTT (us)</option>
+      </select>
+    </span>
+    <button id="btnReset">Reset Zoom</button>
+  </div>
+
+  <div class="chart-box">
+    <canvas id="chart"></canvas>
+    <div class="legend-phases">
+      <span><i class="sw" style="background:#dcfce7"></i>BBR STARTUP</span>
+      <span><i class="sw" style="background:#fef3c7"></i>BBR DRAIN</span>
+      <span><i class="sw" style="background:#dbeafe"></i>BBR PROBE_BW</span>
+      <span><i class="sw" style="background:#f3e8ff"></i>BBR PROBE_RTT</span>
+      <span><i class="sw" style="background:#ef4444;border-radius:50%"></i>Fast Retransmit</span>
+      <span><i class="sw" style="background:#a855f7"></i>RTO Timeout</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="ttl">Nhat ky Su kien Kernel / Trace (Loc nhanh)
+      <select id="evFilter" style="margin-left:auto">
+        <option value="ALL">Tat ca su kien</option>
+        <option value="LOSS">Chi FastRetx &amp; Timeout</option>
+        <option value="PHASE">Chi doi pha BBR</option>
+      </select>
+    </div>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Series</th><th>#</th><th>Time (s)</th><th>Event</th><th>Phase</th><th>cwnd (B / MSS)</th><th>ssthresh</th><th>RTT (us)</th><th>Rate (KB/s)</th></tr></thead>
+        <tbody id="evBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="tooltip"></div>
+
+<script>
+const SERIES = {data_json};
+const PHASE_BG = {{
+  STARTUP: "rgba(34,197,94,0.13)",
+  DRAIN: "rgba(245,158,11,0.15)",
+  PROBE_BW: "rgba(59,130,246,0.12)",
+  PROBE_RTT: "rgba(168,85,247,0.15)"
+}};
+const visible = SERIES.map(() => true);
+let zoom = {{ x0: 0, x1: 1 }};
+let dragStart = null;
+let hoverFrac = null;
+
+function renderCards() {{
+  const el = document.getElementById("cards");
+  el.innerHTML = SERIES.map(s => `
+    <div class="card">
+      <div class="ttl"><span class="dot" style="background:${{s.color}}"></span>${{s.label}} (${{s.cc_algo}})</div>
+      <div class="stat"><span>So mau:</span><b>${{s.cwnds.length}} events</b></div>
+      <div class="stat"><span>Thoi gian:</span><b>${{s.duration_s}} s</b></div>
+      <div class="stat"><span>Toc do TB:</span><b>${{s.avg_kbps}} KB/s</b></div>
+      <div class="stat"><span>cwnd Max:</span><b>${{s.max_cwnd}} B (${{(s.max_cwnd/1400).toFixed(1)}} MSS)</b></div>
+      <div class="stat"><span>RTT TB / Min:</span><b>${{s.avg_rtt_ms}} / ${{s.min_rtt_ms}} ms</b></div>
+      <div class="stat"><span>FastRetx / RTO:</span><b>${{s.fr_count}} / ${{s.to_count}}</b></div>
+    </div>`).join("");
+
+  const tg = document.getElementById("seriesToggles");
+  tg.innerHTML = SERIES.map((s, i) => `
+    <label><input type="checkbox" checked onchange="visible[${{i}}]=this.checked;draw();renderTable();">
+    <span class="dot" style="background:${{s.color}}"></span>${{s.label}}</label>`).join("");
+}}
+
+function getXArr(s) {{
+  const mode = document.getElementById("xMode").value;
+  if (mode === "time" && s.has_seconds) return s.x_sec;
+  if (mode === "progress") {{
+    const denom = Math.max(1, s.cwnds.length - 1);
+    return s.cwnds.map((_, i) => +(100 * i / denom).toFixed(2));
+  }}
+  return s.cwnds.map((_, i) => i);
+}}
+
+function draw() {{
+  const canvas = document.getElementById("chart");
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = Math.max(600, Math.floor(rect.width * dpr));
+  canvas.height = Math.max(420, Math.floor(rect.height * dpr));
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const W = rect.width, H = rect.height;
+
+  ctx.fillStyle = "#0b1220";
+  ctx.fillRect(0, 0, W, H);
+
+  const ML = 72, MR = 20, MT = 20, PH1 = Math.floor(H * 0.56), GAP = 36, MT2 = MT + PH1 + GAP, PH2 = H - MT2 - 28;
+  const PW = W - ML - MR;
+
+  let maxX = 1, maxY1 = 65535, maxY2 = 200;
+  const subKey = document.getElementById("subMetric").value;
+  SERIES.forEach((s, i) => {{
+    if (!visible[i]) return;
+    const xs = getXArr(s);
+    if (xs.length) maxX = Math.max(maxX, xs[xs.length - 1]);
+    s.cwnds.forEach(c => maxY1 = Math.max(maxY1, c));
+    s.ssthreshs.forEach(ss => maxY1 = Math.max(maxY1, ss));
+    const arr2 = subKey === "kbps" ? s.kbps : s.rtt_us;
+    arr2.forEach(v => maxY2 = Math.max(maxY2, v));
+  }});
+
+  const xMin = zoom.x0 * maxX, xMax = Math.max(xMin + 1e-6, zoom.x1 * maxX);
+  const mapX = x => ML + ((x - xMin) / (xMax - xMin)) * PW;
+  const mapY1 = y => MT + PH1 - (y / maxY1) * PH1;
+  const mapY2 = y => MT2 + PH2 - (y / maxY2) * PH2;
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(ML, MT, PW, PH1); ctx.clip();
+  if (document.getElementById("chkPhases").checked) {{
+    const bbr = SERIES.find((s, i) => visible[i] && s.is_bbr);
+    if (bbr) {{
+      const xs = getXArr(bbr);
+      for (let i = 0; i < bbr.phases.length - 1; i++) {{
+        const ph = bbr.phases[i];
+        if (!ph || !PHASE_BG[ph]) continue;
+        const x0 = mapX(xs[i]), x1 = mapX(xs[i + 1]);
+        ctx.fillStyle = PHASE_BG[ph];
+        ctx.fillRect(x0, MT, Math.max(1, x1 - x0), PH1);
+      }}
+    }}
+  }}
+
+  // Grid Y1
+  ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {{
+    const yv = maxY1 * i / 4, yy = mapY1(yv);
+    ctx.beginPath(); ctx.moveTo(ML, yy); ctx.lineTo(ML + PW, yy); ctx.stroke();
+  }}
+  ctx.restore();
+
+  // Labels Y1 & Y2
+  ctx.fillStyle = "#94a3b8"; ctx.font = "11px sans-serif"; ctx.textAlign = "right";
+  for (let i = 0; i <= 4; i++) {{
+    const yv = Math.round(maxY1 * i / 4);
+    ctx.fillText(yv, ML - 6, mapY1(yv) + 4);
+  }}
+  for (let i = 0; i <= 3; i++) {{
+    const yv = Math.round(maxY2 * i / 3);
+    ctx.fillText(yv, ML - 6, mapY2(yv) + 4);
+  }}
+  ctx.textAlign = "center";
+  for (let i = 0; i <= 6; i++) {{
+    const xv = xMin + (xMax - xMin) * i / 6;
+    const xm = document.getElementById("xMode").value;
+    const lbl = xm === "time" ? xv.toFixed(2) + "s" : (xm === "progress" ? xv.toFixed(0) + "%" : Math.round(xv));
+    ctx.fillText(lbl, ML + PW * i / 6, MT2 + PH2 + 16);
+  }}
+  ctx.strokeStyle = "#475569";
+  ctx.strokeRect(ML, MT, PW, PH1);
+  ctx.strokeRect(ML, MT2, PW, PH2);
+
+  // Curves
+  const showSsth = document.getElementById("chkSsthresh").checked;
+  SERIES.forEach((s, si) => {{
+    if (!visible[si]) return;
+    const xs = getXArr(s);
+
+    // Panel 1: cwnd & ssthresh
+    ctx.save(); ctx.beginPath(); ctx.rect(ML, MT, PW, PH1); ctx.clip();
+    if (showSsth) {{
+      ctx.strokeStyle = "#f59e0b"; ctx.setLineDash([5, 4]); ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      xs.forEach((x, idx) => {{ const px = mapX(x), py = mapY1(s.ssthreshs[idx]); idx ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }});
+      ctx.stroke(); ctx.setLineDash([]);
+    }}
+    ctx.strokeStyle = s.color; ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    xs.forEach((x, idx) => {{ const px = mapX(x), py = mapY1(s.cwnds[idx]); idx ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }});
+    ctx.stroke();
+
+    xs.forEach((x, idx) => {{
+      const ev = s.events[idx];
+      if (ev.includes("FAST_RET")) {{
+        ctx.fillStyle = "#ef4444"; ctx.beginPath(); ctx.arc(mapX(x), mapY1(s.cwnds[idx]), 4, 0, Math.PI * 2); ctx.fill();
+      }} else if (ev.includes("TIMEOUT")) {{
+        ctx.fillStyle = "#a855f7"; ctx.fillRect(mapX(x) - 4, mapY1(s.cwnds[idx]) - 4, 8, 8);
+      }}
+    }});
+    ctx.restore();
+
+    // Panel 2: kbps or rtt_us
+    ctx.save(); ctx.beginPath(); ctx.rect(ML, MT2, PW, PH2); ctx.clip();
+    const arr2 = subKey === "kbps" ? s.kbps : s.rtt_us;
+    ctx.strokeStyle = s.color; ctx.lineWidth = 2;
+    ctx.beginPath();
+    let started = false;
+    xs.forEach((x, idx) => {{
+      if (arr2[idx] <= 0) return;
+      const px = mapX(x), py = mapY2(arr2[idx]);
+      if (!started) {{ ctx.moveTo(px, py); started = true; }} else ctx.lineTo(px, py);
+    }});
+    ctx.stroke();
+    ctx.restore();
+  }});
+
+  if (hoverFrac !== null) {{
+    const hx = ML + hoverFrac * PW;
+    ctx.strokeStyle = "rgba(56,189,248,0.6)"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(hx, MT); ctx.lineTo(hx, MT2 + PH2); ctx.stroke();
+  }}
+}}
+
+function renderTable() {{
+  const f = document.getElementById("evFilter").value;
+  const rows = [];
+  SERIES.forEach((s, si) => {{
+    if (!visible[si]) return;
+    s.events.forEach((ev, idx) => {{
+      if (f === "LOSS" && !ev.includes("FAST_RET") && !ev.includes("TIMEOUT")) return;
+      if (f === "PHASE" && !ev.startsWith("BBR_")) return;
+      if (rows.length < 300) {{
+        rows.push(`<tr><td style="color:${{s.color}}">${{s.label}}</td><td>${{idx}}</td><td>${{s.x_sec[idx]}}</td><td>${{ev}}</td><td>${{s.phases[idx] || "-"}}</td><td>${{s.cwnds[idx]}} (${{(s.cwnds[idx]/1400).toFixed(1)}})</td><td>${{s.ssthreshs[idx]}}</td><td>${{s.rtt_us[idx]}}</td><td>${{s.kbps[idx]}}</td></tr>`);
+      }}
+    }});
+  }});
+  document.getElementById("evBody").innerHTML = rows.join("");
+}}
+
+const canvas = document.getElementById("chart");
+const tip = document.getElementById("tooltip");
+canvas.addEventListener("wheel", e => {{
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const frac = Math.min(1, Math.max(0, (e.clientX - rect.left - 72) / Math.max(1, rect.width - 92)));
+  const span = zoom.x1 - zoom.x0;
+  const factor = e.deltaY < 0 ? 0.78 : 1.28;
+  const newSpan = Math.min(1, Math.max(0.03, span * factor));
+  const center = zoom.x0 + frac * span;
+  zoom.x0 = Math.max(0, center - frac * newSpan);
+  zoom.x1 = Math.min(1, zoom.x0 + newSpan);
+  if (zoom.x1 - zoom.x0 < newSpan) zoom.x0 = Math.max(0, zoom.x1 - newSpan);
+  draw();
+}});
+canvas.addEventListener("mousedown", e => {{ dragStart = {{ x: e.clientX, x0: zoom.x0, x1: zoom.x1 }}; }});
+window.addEventListener("mouseup", () => {{ dragStart = null; }});
+canvas.addEventListener("mousemove", e => {{
+  const rect = canvas.getBoundingClientRect();
+  const PW = Math.max(1, rect.width - 92);
+  if (dragStart) {{
+    const dxFrac = ((e.clientX - dragStart.x) / PW) * (dragStart.x1 - dragStart.x0);
+    let nx0 = dragStart.x0 - dxFrac, nx1 = dragStart.x1 - dxFrac;
+    if (nx0 < 0) {{ nx1 -= nx0; nx0 = 0; }}
+    if (nx1 > 1) {{ nx0 -= (nx1 - 1); nx1 = 1; }}
+    zoom.x0 = Math.max(0, nx0); zoom.x1 = Math.min(1, nx1);
+    draw(); return;
+  }}
+  const frac = (e.clientX - rect.left - 72) / PW;
+  if (frac < 0 || frac > 1) {{ hoverFrac = null; tip.style.display = "none"; draw(); return; }}
+  hoverFrac = frac; draw();
+  let maxX = 1;
+  SERIES.forEach((s, i) => {{ if (visible[i]) {{ const xs = getXArr(s); if (xs.length) maxX = Math.max(maxX, xs[xs.length - 1]); }} }});
+  const targetX = (zoom.x0 + frac * (zoom.x1 - zoom.x0)) * maxX;
+  const lines = SERIES.map((s, i) => {{
+    if (!visible[i]) return "";
+    const xs = getXArr(s);
+    let best = 0, bestD = 1e18;
+    xs.forEach((x, idx) => {{ const d = Math.abs(x - targetX); if (d < bestD) {{ bestD = d; best = idx; }} }});
+    return `<div style="margin-top:4px;border-top:1px solid #334155;padding-top:3px"><b style="color:${{s.color}}">${{s.label}}</b> (${{s.events[best]}})<br>cwnd=${{s.cwnds[best]}}B (${{(s.cwnds[best]/1400).toFixed(1)}} MSS), ssth=${{s.ssthreshs[best]}}<br>RTT=${{s.rtt_us[best]}}us, Rate=${{s.kbps[best]}}KB/s, Phase=${{s.phases[best] || "-"}}</div>`;
+  }}).join("");
+  tip.innerHTML = `<b>X = ${{targetX.toFixed(2)}}</b>` + lines;
+  tip.style.display = "block";
+  tip.style.left = Math.min(window.innerWidth - 310, e.clientX + 14) + "px";
+  tip.style.top = Math.min(window.innerHeight - 180, e.clientY + 14) + "px";
+}});
+canvas.addEventListener("mouseleave", () => {{ hoverFrac = null; tip.style.display = "none"; draw(); }});
+document.getElementById("btnReset").onclick = () => {{ zoom = {{ x0: 0, x1: 1 }}; draw(); }};
+["chkSsthresh", "chkPhases", "xMode", "subMetric"].forEach(id => document.getElementById(id).onchange = draw);
+document.getElementById("evFilter").onchange = renderTable;
+window.addEventListener("resize", draw);
+
+renderCards();
+renderTable();
+draw();
+</script>
+</body>
+</html>
+"""
+
+    out_dir = os.path.dirname(output_html)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+    with open(output_html, "w", encoding="utf-8") as f:
+        f.write(html_doc)
+    print(f"Saved interactive HTML report: {output_html}")
 
 
 def _sample_chart_cell(raw, row_stride, x0, y0, x1, y1):
@@ -298,7 +1102,6 @@ def render_image_terminal(img_or_path, width=0, preserve_chart=True):
             cols = 96
         px_w = max(60, min(cols - 2, 108))
 
-    # Moi ky tu '▀' chua 2 pixel doc nen ti le subpixel gan nhu vuong 1:1
     px_h = max(2, int(round(src_h * (px_w / src_w))))
     if px_h % 2 != 0:
         px_h += 1
@@ -338,7 +1141,6 @@ def render_image_terminal(img_or_path, width=0, preserve_chart=True):
 
 
 def open_image_viewer(img_path):
-    # Tu dong mo cua so xem anh PNG rieng tren desktop (Loupe/xdg-open/eog)
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         return False
     abs_path = os.path.abspath(img_path)
@@ -390,7 +1192,7 @@ def plot_cwnd(
 ):
     if title is None:
         title = (
-            "Google BBR Congestion Control"
+            "Google BBR Congestion Control (Phase-Shaded)"
             if data.get("is_bbr")
             else "TCP Reno Congestion Control (RFC 5681)"
         )
@@ -403,38 +1205,9 @@ def plot_cwnd(
         if svg_dir:
             os.makedirs(svg_dir, exist_ok=True)
 
-    try:
-        import matplotlib.pyplot as plt
-
-        cwnds = data["cwnds"]
-        ssthreshs = data["ssthreshs"]
-        x = range(len(cwnds))
-
-        plt.figure(figsize=(10, 5))
-        plt.plot(x, cwnds, label="cwnd", color="#1f77b4", linewidth=2)
-        plt.plot(x, ssthreshs, label="ssthresh", color="#ff7f0e", linewidth=1.8, linestyle="--")
-
-        if data["fr_indices"]:
-            plt.scatter(data["fr_indices"], data["fr_cwnds"], color="#d62728", s=40, zorder=5, label="Fast Retransmit")
-        if data["to_indices"]:
-            plt.scatter(data["to_indices"], data["to_cwnds"], color="#9467bd", marker="s", s=45, zorder=5, label="RTO Timeout")
-
-        plt.title(title, fontsize=14, fontweight="bold")
-        plt.xlabel("Timeline (Event Index)", fontsize=11)
-        plt.ylabel("Window Size (Bytes)", fontsize=11)
-        plt.grid(True, linestyle="--", alpha=0.5)
-        plt.legend(loc="upper right", frameon=True)
-        plt.tight_layout()
-        plt.savefig(output_png, dpi=300)
-        print(f"Saved plot: {output_png}")
-        if output_svg:
-            plt.savefig(output_svg)
-            print(f"Saved plot: {output_svg}")
-        plt.close()
-    except ImportError:
-        _plot_with_pil(data, output_png, title)
-        if output_svg:
-            _write_svg(data, output_svg, title)
+    _plot_with_pil(data, output_png, title)
+    if output_svg:
+        _write_svg(data, output_svg, title)
 
     if show_gui:
         open_image_viewer(output_png)
@@ -449,54 +1222,88 @@ def plot_cwnd(
         )
 
 
+def _fetch_live_data(args):
+    if args.url:
+        try:
+            with urllib.request.urlopen(args.url, timeout=1.5) as resp:
+                raw = resp.read().decode("utf-8", errors="ignore")
+            return parse_json_events(raw)
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            return None
+    return parse_log(args.input, fail_on_empty=False)
+
+
+def run_live_watch(args):
+    # Che do theo doi & cap nhat do thi lien tuc khi benchmark dang chay
+    start_t = time.time()
+    last_count = -1
+    out_dir = os.path.dirname(args.output)
+    tmp_png = os.path.join(out_dir or ".", "." + os.path.basename(args.output) + ".tmp.png")
+    print(f"[LIVE] Dang theo doi telemetry tu '{args.url or args.input}' (chu ky {args.interval}s)...")
+    try:
+        while True:
+            data = _fetch_live_data(args)
+            if data and len(data["cwnds"]) != last_count:
+                last_count = len(data["cwnds"])
+                plot_cwnd(
+                    data,
+                    tmp_png,
+                    title=args.title or f"Live {data['cc_algo']} cwnd ({last_count} events)",
+                    show_gui=False,
+                    show_terminal=False,
+                )
+                os.replace(tmp_png, args.output)
+                if args.html:
+                    write_interactive_html([(data["cc_algo"], data)], args.html, title=args.title or "Live TCP Report")
+                if args.terminal:
+                    if sys.stdout.isatty():
+                        sys.stdout.write("\033[H\033[2J")
+                    print_image_terminal(
+                        args.output,
+                        caption=f"LIVE {data['cc_algo']} | events={last_count} | cwnd={data['cwnds'][-1]}B | avg={data['avg_kbps']:.0f}KB/s",
+                        width=args.width,
+                    )
+            if args.duration > 0 and (time.time() - start_t) >= args.duration:
+                break
+            time.sleep(max(0.2, args.interval))
+    except KeyboardInterrupt:
+        print("\n[LIVE] Dung theo doi.")
+    return 0
+
+
+def _parse_compare_specs(specs):
+    parsed = []
+    for spec in specs:
+        if ":" in spec:
+            label, path = spec.split(":", 1)
+        else:
+            path = spec
+            label = os.path.splitext(os.path.basename(path))[0]
+        cc_hint = "BBR" if "BBR" in label.upper() else ("Basic" if "BASIC" in label.upper() else ("Reno" if "RENO" in label.upper() else None))
+        parsed.append((label, parse_log(path, cc_hint=cc_hint)))
+    return parsed
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Ve do thi bien thien cwnd TCP Reno / Google BBR")
-    parser.add_argument(
-        "-i",
-        "--input",
-        default="doc/week_3/cwnd_trace.log",
-        help="Duong dan file trace log (mac dinh: doc/week_3/cwnd_trace.log)",
-    )
-    parser.add_argument(
-        "-o",
-        "--output",
-        default="doc/week_3/cwnd_plot.png",
-        help="Duong dan file anh dau ra (mac dinh: doc/week_3/cwnd_plot.png)",
-    )
-    parser.add_argument(
-        "--svg",
-        default=None,
-        help="Duong dan file svg dau ra (tuy chon)",
-    )
-    parser.add_argument(
-        "--title",
-        default=None,
-        help="Tieu de bieu do",
-    )
-    parser.add_argument(
-        "--show",
-        nargs="+",
-        metavar="PNG",
-        help="Mo cua so xem anh (hoac in terminal voi --terminal) cho cac file PNG",
-    )
-    parser.add_argument(
-        "--no-open",
-        action="store_true",
-        help="Khong tu dong mo cua so xem anh sau khi luu file",
-    )
-    parser.add_argument(
-        "--terminal",
-        action="store_true",
-        help="In them anh ANSI TrueColor ngay trong terminal",
-    )
-    parser.add_argument(
-        "--width",
-        type=int,
-        default=0,
-        help="Chieu rong anh khi dung --terminal theo so cot ky tu (0 = tu dong)",
-    )
+    parser = argparse.ArgumentParser(description="Ve do thi bien thien cwnd TCP Basic / Reno / Google BBR")
+    parser.add_argument("-i", "--input", default="doc/week_3/cwnd_trace.log", help="File trace log/JSON dau vao")
+    parser.add_argument("-o", "--output", default="doc/week_7/cwnd_plot.png", help="File PNG dau ra")
+    parser.add_argument("--svg", default=None, help="File SVG dau ra (tuy chon)")
+    parser.add_argument("--html", default=None, help="Xuat bao cao HTML tuong tac doc lap")
+    parser.add_argument("--compare", nargs="+", metavar="LABEL:PATH", help="Chong nhieu file trace (vd: Basic:a.log Reno:b.log BBR:c.log)")
+    parser.add_argument("--align", choices=("auto", "time", "progress"), default="auto", help="Can truc X khi --compare")
+    parser.add_argument("--title", default=None, help="Tieu de bieu do")
+    parser.add_argument("--show", nargs="+", metavar="PNG", help="Mo cua so xem anh cho cac file PNG")
+    parser.add_argument("--no-open", action="store_true", help="Khong tu dong mo cua so xem anh")
+    parser.add_argument("--terminal", action="store_true", help="In anh ANSI TrueColor trong terminal")
+    parser.add_argument("--width", type=int, default=0, help="Chieu rong ANSI terminal (0 = tu dong)")
+    parser.add_argument("--live", "--watch", dest="live", action="store_true", help="Cap nhat do thi theo thoi gian thuc")
+    parser.add_argument("--url", default=None, help="URL JSON /api/metrics dung voi --live")
+    parser.add_argument("--interval", type=float, default=0.5, help="Chu ky cap nhat --live (giay)")
+    parser.add_argument("--duration", type=float, default=0.0, help="Thoi luong chay --live (0 = vo han den Ctrl-C)")
 
     args = parser.parse_args()
+
     if args.show:
         for path in args.show:
             if not os.path.exists(path):
@@ -506,6 +1313,24 @@ def main():
                 print_image_terminal(path, caption=path, width=args.width)
             elif not args.no_open:
                 open_image_viewer(path)
+        return 0
+
+    if args.live:
+        return run_live_watch(args)
+
+    if args.compare:
+        series_list = _parse_compare_specs(args.compare)
+        plot_comparison(
+            series_list,
+            args.output,
+            title=args.title or "So sanh da thuat toan: TCP Basic vs Reno vs Google BBR",
+            align=args.align,
+            show_gui=not args.no_open,
+            show_terminal=args.terminal,
+            term_width=args.width,
+        )
+        if args.html:
+            write_interactive_html(series_list, args.html, title=args.title or "Bao cao Tuong tac TCP Comparison (Week 7)")
         return 0
 
     data = parse_log(args.input)
@@ -518,6 +1343,8 @@ def main():
         show_terminal=args.terminal,
         term_width=args.width,
     )
+    if args.html:
+        write_interactive_html([(data["cc_algo"], data)], args.html, title=args.title or f"{data['cc_algo']} Interactive cwnd Report")
     return 0
 
 

@@ -46,6 +46,21 @@ struct tcp_stat {
 #define BBR_PROBE_BW  2
 #define BBR_PROBE_RTT 3
 
+#define TCP_EVENT_RING_SIZE 256
+#define TCP_FSM_NUM_STATES  11
+
+#define TCP_EV_INIT          0
+#define TCP_EV_SLOW_START    1
+#define TCP_EV_CONG_AVOID    2
+#define TCP_EV_FAST_RETX     3
+#define TCP_EV_PARTIAL_ACK   4
+#define TCP_EV_RECOVERY_EXIT 5
+#define TCP_EV_TIMEOUT       6
+#define TCP_EV_BBR_STARTUP   7
+#define TCP_EV_BBR_DRAIN     8
+#define TCP_EV_BBR_PROBE_BW  9
+#define TCP_EV_BBR_PROBE_RTT 10
+
 // tuan 5: doc truc tiep bo dem phan cung risc-v tu user-mode
 // (kernel da bat scounteren CY|TM|IR trong trapinithart)
 // guard dung chung voi kernel/riscv.h (ulib.c, usertests.c include ca hai)
@@ -121,6 +136,7 @@ int get_cc(void);
 int sendfile(int out_fd, int in_fd, uint64 offset, int count);
 int memaudit(void *buf, int flags);
 uint64 cpucycles(void);
+int tcpevents(void *events_buf, int max_events, void *fsm_out);
 
 // tuan 6 (TV1): bien ban kiem toan bo nho mang, dong bo voi kernel/net.h
 #ifndef _STRUCT_NET_AUDIT_
@@ -159,6 +175,37 @@ struct net_audit {
 };
 #endif
 #define NETAUDIT_FLUSH_ARP 0x1
+
+// tuan 7 (TV2): ring buffer su kien cwnd & phan bo 11 trang thai TCP FSM, dong bo kernel/net.h
+#ifndef _STRUCT_TCP_EVENT_
+#define _STRUCT_TCP_EVENT_
+struct tcp_event {
+  uint64 tick_us;
+  uint32 seq;
+  uint32 cwnd;
+  uint32 ssthresh;
+  uint32 rtt_us;
+  uint32 delivery_kbps;
+  uint16 local_port;
+  uint16 remote_port;
+  uint8  cc_algo;
+  uint8  bbr_state;
+  uint8  event_type;
+  uint8  pad;
+  uint32 min_rtt_us;
+};
+#endif
+
+#ifndef _STRUCT_TCP_FSM_COUNTS_
+#define _STRUCT_TCP_FSM_COUNTS_
+struct tcp_fsm_counts {
+  uint32 counts[TCP_FSM_NUM_STATES];
+  uint32 total_active;
+  uint32 pcb_free;
+  uint32 zombie;
+  uint32 total_events;
+};
+#endif
 
 #define AF_INET     2
 #define SOCK_STREAM 1

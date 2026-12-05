@@ -272,3 +272,67 @@ sys_memaudit(void)
   }
   return a.leaked;
 }
+
+// syscall: int tcpevents(struct tcp_event *buf, int max_events, struct tcp_fsm_counts *fsm)
+// tuan 7 (TV2): doc ring buffer su kien cwnd & phan bo 11 trang thai TCP FSM.
+// - buf == 0 && fsm == 0 && max_events == -1 -> chay tu kiem thu ring/FSM
+// - buf == 0 && fsm == 0 && max_events == 0  -> dump su kien ra console kernel
+uint64
+sys_tcpevents(void)
+{
+  uint64 ev_addr, fsm_addr;
+  int max_events;
+
+  argaddr(0, &ev_addr);
+  argint(1, &max_events);
+  argaddr(2, &fsm_addr);
+
+  if (ev_addr == 0 && fsm_addr == 0) {
+    if (max_events == -1)
+      return (uint64)tcp_events_selftest();
+    tcp_dump_events();
+    return 0;
+  }
+
+  if (fsm_addr != 0) {
+    struct tcp_fsm_counts fsm;
+    if (tcp_get_fsm_counts(&fsm) < 0)
+      return -1;
+    if (either_copyout(1, fsm_addr, (void *)&fsm, sizeof(fsm)) < 0)
+      return -1;
+    if (ev_addr == 0 || max_events <= 0)
+      return 0;
+  }
+
+  if (ev_addr == 0 || max_events <= 0)
+    return -1;
+  if (max_events > TCP_EVENT_RING_SIZE)
+    max_events = TCP_EVENT_RING_SIZE;
+
+  struct tcp_event *kbuf = (struct tcp_event *)kalloc();
+  if (!kbuf)
+    return -1;
+
+  int per_page = PGSIZE / (int)sizeof(struct tcp_event);
+  uint32 cur_seq = 0;
+  int want = tcp_events_start_seq(max_events, &cur_seq);
+  int total_copied = 0;
+
+  while (total_copied < want) {
+    int remain = want - total_copied;
+    int cap = (remain > per_page) ? per_page : remain;
+    int got = tcp_events_copy_batch(cur_seq, kbuf, cap);
+    if (got <= 0)
+      break;
+    if (either_copyout(1, ev_addr + (uint64)total_copied * sizeof(struct tcp_event),
+                       (void *)kbuf, (uint64)got * sizeof(struct tcp_event)) < 0) {
+      kfree((void *)kbuf);
+      return -1;
+    }
+    cur_seq = kbuf[got - 1].seq + 1;
+    total_copied += got;
+  }
+
+  kfree((void *)kbuf);
+  return (uint64)total_copied;
+}

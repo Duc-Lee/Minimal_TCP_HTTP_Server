@@ -119,7 +119,52 @@
 
 ---
 
+### TUẦN 7: Ring Buffer Lịch Sử `cwnd` / FSM Trong Kernel, Biểu Đồ So Sánh Đa Thuật Toán & Live Visualizer
+* **Mục tiêu kỹ thuật:** Loại bỏ sự phụ thuộc hoàn toàn vào parsing log UART rời rạc, cung cấp chuỗi sự kiện `cwnd`/RTT/pha BBR chuẩn hóa từ trong kernel và xây dựng bộ trực quan hóa so sánh Reno vs BBR vs Basic cả dạng ảnh tĩnh lẫn HTML tương tác theo thời gian thực.
+
+```mermaid
+flowchart LR
+    CC["kernel/tcp_cc.c & tcp.c (Reno / BBR / FSM)"] --> RING["Event Ring Buffer (128-256 samples)"]
+    RING --> SYS["SYS_tcpevents (#36) & netstat (#30)"]
+    SYS --> HTTPD["TV3: /api/metrics JSON"]
+    CC --> LOG["Log Telemetry / Metrics JSON"]
+    LOG --> PY["scripts/plot_cwnd.py (--overlay, --live, --html)"]
+    PY --> OUT1["PNG So Sanh Da Thuat Toan (Co to vung pha BBR)"]
+    PY --> OUT2["Bao cao HTML Tuong Tac (Hover xem cwnd/RTT)"]
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> STARTUP: Tang cwnd nhanh (Gain 2.89x) - Mau Xanh La
+    STARTUP --> DRAIN: Phat hien BtlBw bao hoa - Mau Vang Cam
+    DRAIN --> PROBE_BW: Hang doi giam ve BDP - Mau Xanh Duong
+    PROBE_BW --> PROBE_RTT: Sau 10s chua thay minRTT moi - Mau Tim
+    PROBE_RTT --> PROBE_BW: Giu 4 MSS trong 200ms xong
+```
+
+* **Nhiệm vụ cụ thể:**
+  1. **Xây dựng Kernel TCP Event Ring Buffer & Thống kê FSM (`kernel/tcp_cc.c`, `kernel/tcp.c`, `kernel/sysnet.c`, `kernel/syscall.h`, `kernel/net.h`):**
+     - Bổ sung cấu trúc vòng đệm tròn (`struct tcp_event`) và syscall `SYS_tcpevents` (số hiệu `36`) ghi lại mỗi lần cập nhật `cwnd` hoặc chuyển trạng thái tắc nghẽn: `tick_us`, `lport`/`rport`, `cc_mode`, `bbr_state`, `cwnd`, `ssthresh`, `rtt_us`, `delivery_kbps`, `event_flags` (`SLOW_START`, `CONG_AVOID`, `FAST_RETX`, `TIMEOUT`, `BBR_PHASE_CHANGE`).
+     - Thêm hàm tổng hợp nhanh phân bố các trạng thái TCP FSM (`LISTEN`, `SYN_SENT`, `SYN_RECV`, `ESTABLISHED`, `FIN_WAIT_1/2`, `TIME_WAIT`, `ZOMBIE`) để Web Dashboard của TV3 hiển thị chính xác trạng thái từng kết nối.
+  2. **Nâng cấp `scripts/plot_cwnd.py` Thành Bộ So Sánh Đa Thuật Toán & Live Plotter:**
+     - **Chế độ chồng 3 đường (`--compare`):** Vẽ chung đường `cwnd` và thông lượng của **Basic (Fixed) vs TCP Reno vs Google BBR** ở mức mất gói 10% trên cùng trục tọa độ (căn theo giây hoặc % tiến độ truyền 1 MB).
+     - **Tô màu pha BBR & Gắn nhãn sự kiện Reno:** Phủ dải màu nền phân biệt `STARTUP`, `DRAIN`, `PROBE_BW`, `PROBE_RTT` cho BBR và đặt marker mũi tên tại điểm kích hoạt `Fast Retransmit` / `RTO Timeout` của Reno.
+     - **Xuất Báo cáo HTML Tương tác & Chế độ `--live`:** Hỗ trợ vừa chạy benchmark vừa cập nhật đồ thị, đồng thời xuất ra file HTML tự chứa SVG/Canvas cho phép di chuột phóng to từng mili-giây kiểm tra `cwnd`, `ssthresh`, `RTT`.
+  3. **Kiểm thử Không Hồi Quy Sau Tích Hợp Telemetry:**
+     - Viết unit/integration test cho `SYS_tcpevents` đảm bảo vòng đệm không tràn bộ nhớ, không giữ `mbuf`, và chạy lại toàn bộ `tests/run_tests.py` + `tests/tcp/test_week6_benchmark.py` xác nhận BBR giữ mức tăng tốc rõ rệt (`>= 1.5x–2x` ở loss 10%).
+
+---
+
 ## 3. Tiêu Chí Nghiệm Thu (KPIs) Của TV2
+
+### KPIs Bổ Sung Tuần 7 (Event Telemetry & Live Visualization)
+| Hạng mục | Chỉ tiêu cần đạt | Cách kiểm chứng |
+| :--- | :--- | :--- |
+| **Kernel Event Ring Buffer** | Lấy mẫu tối thiểu 128 sự kiện `cwnd`/phase liên tục, mất 0 `mbuf`, không panic | Test đọc `tcpevents()` song song tải `largefile.bin` 1 MB |
+| **Đồ thị So sánh Đa thuật toán** | Vẽ chung Basic vs Reno vs BBR trên cùng biểu đồ, có tô pha BBR & chú thích Loss | Kiểm tra ảnh PNG & file HTML tương tác từ `plot_cwnd.py` |
+| **Không hồi quy hiệu năng TCP** | Toàn bộ test `tests/run_tests.py` & `test_week6_benchmark.py` giữ 100% PASS | Chạy lại test suite sau khi gộp syscall telemetry Tuần 7 |
+
+### KPIs Nền Tảng (Tuần 1 – Tuần 6)
 
 | Hạng mục | Chỉ tiêu định lượng | Phương pháp đo lường |
 | :--- | :--- | :--- |

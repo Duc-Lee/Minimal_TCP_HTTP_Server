@@ -54,6 +54,26 @@ itoa(int n, char *buf)
   buf[j] = '\0';
 }
 
+static void
+print_u64_pad(uint64 n, int width)
+{
+  char tmp[24], buf[24];
+  int i = 0, j = 0;
+  if (n == 0) {
+    buf[0] = '0';
+    buf[1] = '\0';
+  } else {
+    while (n > 0) {
+      tmp[i++] = (char)((n % 10) + '0');
+      n /= 10;
+    }
+    while (i > 0)
+      buf[j++] = tmp[--i];
+    buf[j] = '\0';
+  }
+  print_pad(buf, width);
+}
+
 // format dia chi ip:port thanh chuoi
 static void
 format_endpoint(char *buf, uint32 ip, uint16 port)
@@ -99,6 +119,121 @@ format_endpoint(char *buf, uint32 ip, uint16 port)
   buf[idx] = '\0';
 }
 
+static const char *
+ev_name(uint8 code)
+{
+  static const char *names[] = {
+    "INIT", "SLOW_START", "CONG_AVOID", "FAST_RETX",
+    "PARTIAL_ACK", "RECOVERY_EXIT", "TIMEOUT", "BBR_STARTUP",
+    "BBR_DRAIN", "BBR_PROBE_BW", "BBR_PROBE_RTT"
+  };
+  if (code < (uint8)(sizeof(names) / sizeof(names[0])))
+    return names[code];
+  return "UNKNOWN";
+}
+
+static const char *
+cc_name(uint8 algo)
+{
+  if (algo == CC_BBR)
+    return "BBR";
+  if (algo == CC_BASIC)
+    return "BASIC";
+  return "RENO";
+}
+
+static const char *
+phase_name(uint8 algo, uint8 ph)
+{
+  static const char *names[] = { "STARTUP", "DRAIN", "PROBE_BW", "PROBE_RTT" };
+  if (algo != CC_BBR)
+    return "NONE";
+  if (ph < (uint8)(sizeof(names) / sizeof(names[0])))
+    return names[ph];
+  return "NONE";
+}
+
+// Doc va hien thi su kien cwnd ring buffer & phan bo 11 trang thai FSM
+static void
+print_events_report(int cap, int as_json)
+{
+  if (cap <= 0)
+    cap = 128;
+  if (cap > TCP_EVENT_RING_SIZE)
+    cap = TCP_EVENT_RING_SIZE;
+
+  struct tcp_event *evs =
+      (struct tcp_event *)malloc((uint)(sizeof(struct tcp_event) * cap));
+  if (!evs) {
+    printf("netstat: out of memory\n");
+    exit(1);
+  }
+
+  struct tcp_fsm_counts fsm;
+  int n = tcpevents(evs, cap, &fsm);
+  if (n < 0) {
+    free(evs);
+    printf("netstat: cannot read tcpevents\n");
+    exit(1);
+  }
+
+  if (as_json) {
+    printf("{\"total_events\":%u,\"active\":%u,\"pcb_free\":%u,\"zombie\":%u,\"fsm\":[",
+           fsm.total_events, fsm.total_active, fsm.pcb_free, fsm.zombie);
+    for (int i = 0; i < TCP_FSM_NUM_STATES; i++) {
+      printf("%s%u", i ? "," : "", fsm.counts[i]);
+    }
+    printf("],\"events\":[");
+    for (int i = 0; i < n; i++) {
+      struct tcp_event *e = &evs[i];
+      printf("%s{\"seq\":%u,\"t_us\":%lu,\"cc\":\"%s\",\"phase\":\"%s\",\"ev\":\"%s\",\"cwnd\":%u,\"ssthresh\":%u,\"rtt_us\":%u,\"min_rtt_us\":%u,\"kbps\":%u,\"lport\":%u,\"rport\":%u}",
+             i ? "," : "", e->seq, e->tick_us, cc_name(e->cc_algo),
+             phase_name(e->cc_algo, e->bbr_state), ev_name(e->event_type),
+             e->cwnd, e->ssthresh, e->rtt_us, e->min_rtt_us,
+             e->delivery_kbps, (uint32)e->local_port, (uint32)e->remote_port);
+    }
+    printf("]}\n");
+    free(evs);
+    return;
+  }
+
+  printf("=== TCP FSM DISTRIBUTION (active=%u, free=%u, zombie=%u, total_events=%u) ===\n",
+         fsm.total_active, fsm.pcb_free, fsm.zombie, fsm.total_events);
+  for (int i = 0; i < TCP_FSM_NUM_STATES; i++) {
+    if (fsm.counts[i] > 0 || i == 0 || i == 1 || i == 4 || i == 10) {
+      printf("  ");
+      print_pad(state_names[i], 13);
+      printf(": %u\n", fsm.counts[i]);
+    }
+  }
+  printf("\n=== KERNEL CWND EVENT RING BUFFER (showing %d/%d) ===\n",
+         n, TCP_EVENT_RING_SIZE);
+  print_pad("SEQ", 6);
+  print_pad("TIME_US", 12);
+  print_pad("CC", 6);
+  print_pad("PHASE", 11);
+  print_pad("EVENT", 15);
+  print_pad("CWND", 8);
+  print_pad("SSTH", 8);
+  print_pad("RTT_US", 8);
+  print_pad("KB/S", 8);
+  printf("\n");
+  for (int i = 0; i < n; i++) {
+    struct tcp_event *e = &evs[i];
+    print_u64_pad(e->seq, 6);
+    print_u64_pad(e->tick_us, 12);
+    print_pad(cc_name(e->cc_algo), 6);
+    print_pad(phase_name(e->cc_algo, e->bbr_state), 11);
+    print_pad(ev_name(e->event_type), 15);
+    print_u64_pad(e->cwnd, 8);
+    print_u64_pad(e->ssthresh, 8);
+    print_u64_pad(e->rtt_us, 8);
+    print_u64_pad(e->delivery_kbps, 8);
+    printf("\n");
+  }
+  free(evs);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -112,6 +247,25 @@ main(int argc, char *argv[])
     int rc = netstat(0, -1);
     printf("netstat -t: %s\n", rc == 0 ? "PASS" : "FAIL");
     exit(rc == 0 ? 0 : 1);
+  }
+  // co -E (tuan 7 TV2): chay tu kiem thu ring buffer su kien & FSM trong kernel
+  if (argc > 1 && strcmp(argv[1], "-E") == 0) {
+    int rc = tcpevents(0, -1, 0);
+    printf("netstat -E: %s\n", rc == 0 ? "PASS" : "FAIL");
+    exit(rc == 0 ? 0 : 1);
+  }
+  // co -e (tuan 7 TV2): doc chuoi su kien cwnd & thong ke 11 trang thai FSM
+  if (argc > 1 && strcmp(argv[1], "-e") == 0) {
+    int cap = 128;
+    int as_json = 0;
+    for (int i = 2; i < argc; i++) {
+      if (strcmp(argv[i], "-j") == 0)
+        as_json = 1;
+      else
+        cap = atoi(argv[i]);
+    }
+    print_events_report(cap, as_json);
+    exit(0);
   }
 
   struct tcp_stat stats[32];
