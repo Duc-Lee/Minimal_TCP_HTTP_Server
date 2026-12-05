@@ -80,9 +80,7 @@ def main():
     parser.add_argument("--rst-port", type=int, default=None)
     parser.add_argument("--full", action="store_true", help="Chay them Basic (setcc 2) va xuat anh vao doc/week_7")
     parser.add_argument("--save-doc", action="store_true", help="Luu bieu do & HTML report vao doc/week_7/")
-    parser.add_argument("--terminal", action="store_true", help="In them bieu do ANSI TrueColor ra terminal")
-    parser.add_argument("--no-open", action="store_true", help="Khong tu dong mo cua so anh")
-    parser.add_argument("--width", type=int, default=0)
+    parser.add_argument("--no-open", action="store_true", help="Khong tu dong mo cua so anh / trinh duyet")
     args = parser.parse_args()
 
     rst_port = args.rst_port if args.rst_port is not None else args.port + 1
@@ -205,7 +203,6 @@ def main():
     # 5. Kiem tra plot_cwnd.py: ve do thi pha BBR, Reno, Overlay Comparison va Interactive HTML
     print("4. Sinh bieu do so sanh, to pha BBR va bao cao HTML tuong tac:", flush=True)
     show_gui = save_doc and (not args.no_open)
-    show_term = args.terminal
 
     reno_data = parse_log(reno_trace, cc_hint="Reno")
     bbr_data = parse_log(bbr_trace, cc_hint="BBR")
@@ -234,8 +231,7 @@ def main():
         bbr_png,
         title="Google BBR Phase-Shaded cwnd at 10% Loss (Week 7)",
         show_gui=show_gui,
-        show_terminal=show_term,
-        term_width=args.width,
+        show_terminal=False,
     )
     plot_comparison(
         series,
@@ -243,14 +239,15 @@ def main():
         title="Overlay Comparison at 10% Loss: Basic vs TCP Reno vs Google BBR (Week 7)",
         align="time",
         show_gui=show_gui,
-        show_terminal=show_term,
-        term_width=args.width,
+        show_terminal=False,
     )
     write_interactive_html(
         series,
         html_path,
         title="xv6-riscv Week 7 Interactive Report: Basic vs Reno vs Google BBR (10% Loss)",
     )
+    if show_gui:
+        open_image_viewer(html_path)
 
     # 6. Kiem tra che do --live doc tu JSON/log trong thoi gian ngan (smoke check)
     live_png = "/tmp/week7_live_smoke.png"

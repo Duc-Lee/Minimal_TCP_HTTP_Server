@@ -149,12 +149,12 @@ Biên dịch sạch không cảnh báo (`-Wall -Werror`) và chạy toàn bộ *
    ```
 2. **Chạy đầy đủ benchmark so sánh 3 thuật toán ở loss 10% & sinh toàn bộ biểu đồ + HTML tương tác vào `doc/week_7/`:**
    ```bash
-   python3 tests/tcp/test_week7_telemetry.py --full --no-open
+   python3 tests/tcp/test_week7_telemetry.py --full
    ```
-   *(Bỏ `--no-open` hoặc dùng `--terminal` nếu muốn tự bật cửa sổ xem ảnh / in ANSI TrueColor ra terminal. Mở trực tiếp `doc/week_7/visual_report.html` bằng Chrome/Firefox để zoom/pan và rê chuột xem chi tiết.)*
+   *(Tự động mở ảnh PNG sắc nét + báo cáo `doc/week_7/visual_report.html` bằng trình xem ảnh/trình duyệt; thêm `--no-open` nếu chạy không giao diện.)*
 3. **Vẽ đồ thị thủ công hoặc chạy chế độ theo dõi Live:**
    ```bash
-   python3 scripts/plot_cwnd.py --live --interval 0.5 -i /tmp/week7_telemetry.log -o /tmp/live_cwnd.png --terminal
+   python3 scripts/plot_cwnd.py --live --interval 0.5 -i /tmp/week7_telemetry.log -o /tmp/live_cwnd.png --html /tmp/live_report.html
    ```
 4. **Kiểm tra thủ công trong console xv6 (`make qemu`):**
    ```text
