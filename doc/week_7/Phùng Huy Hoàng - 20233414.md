@@ -70,7 +70,7 @@ Theo lộ trình phối hợp Tuần 7 (`plans/weeks/week_7.md`, `plans/members/
 
 * `netstat -E`: Gọi `tcpevents(0, -1, 0)` kích hoạt `tcp_events_selftest()` trong kernel — tự động đẩy `300` sự kiện vượt dung lượng vòng đệm `256`, đọc lại theo lô `64` phần tử kiểm tra tính liên tục `seq`, xác nhận bất biến pool `32` PCB và đối soát `mbuf` trước/sau không đổi (`leaked=0`).
 * `netstat -e [N]`: Đọc `N` sự kiện mới nhất (mặc định `128`, tối đa `256`) bằng bộ nhớ heap (`malloc`/`free` tránh vượt giới hạn stack `4 KB` của user process trong xv6) và in bảng phân bố FSM cùng bảng chuỗi `SEQ / TIME_US / CC / PHASE / EVENT / CWND / SSTH / RTT_US / KB/S` bằng helper `print_pad()` / `print_u64_pad()` do `user/printf.c` của xv6 không hỗ trợ width specifier kiểu `%-6u`.
-* `netstat -e [N] -j`: Xuất chuỗi JSON gọn phục vụ parse tự động và ghép nối trực tiếp lên Web Dashboard / `plot_cwnd.py`.
+* `netstat -e [N] -j`: Xuất chuỗi JSON gọn qua buffer gom lô `2 KB` (`struct out_buf` + `write(1, ...)` thay vì gọi `printf()` ~40.000 lần `write(1, &c, 1)` qua UART `tx_lock`), rút ngắn thời gian dump 256 sự kiện xuống dưới 1 giây phục vụ parse tự động và Web Dashboard.
 
 ### 2.3. Nâng cấp trình trực quan hóa `scripts/plot_cwnd.py`
 
@@ -110,9 +110,9 @@ SEQ   TIME_US     CC    PHASE      EVENT          CWND    SSTH    RTT_US  KB/S
 
 Trong lượt chạy xuất hồ sơ đầy đủ vào `doc/week_7/` (`Basic timeout=20s`, `Reno`, `BBR` tải `largefile.bin` 1 MB tại `setloss 10`):
 * **TCP Cơ bản (`setcc 2`):** Bị stall hoàn toàn qua giới hạn `20.02s` (chỉ nhận được `127,400 B`), cửa sổ kẹt phẳng tại `22,400 B` (`16 MSS`) với median `delivery_kbps = 27 KB/s`.
-* **TCP Reno (`setcc 0`):** Hoàn tất 1 MB trong **`4.07s`** (`251.4 KB/s` goodput), đường `cwnd` bị kẹp thấp theo chu kỳ cưa răng cưa kèm **45** lần `Fast Retransmit` và **13** lần `RTO Timeout`.
-* **Google BBR (`setcc 1`):** Hoàn tất 1 MB trong **`2.18s`** (`470.4 KB/s` goodput — nhanh gấp **1.87x** so với Reno), chuyển pha rõ nét `STARTUP` $\rightarrow$ `DRAIN` $\rightarrow$ `PROBE_BW` và duy trì `cwnd` cao quanh `30,800 – 40,600 B` (`22–29 MSS`).
-* Kiểm toán ring buffer qua `netstat -e 256 -j` ghi nhận **`256/256`** sự kiện (`total_recorded = 741`), `fsm = [31, 1, 0, ...]`, `zombie = 0`, `leaked = 0`.
+* **TCP Reno (`setcc 0`):** Hoàn tất 1 MB trong **`4.62s`** (`221.5 KB/s` goodput), đường `cwnd` bị kẹp thấp theo chu kỳ cưa răng cưa kèm **45** lần `Fast Retransmit` và **13** lần `RTO Timeout`.
+* **Google BBR (`setcc 1`):** Hoàn tất 1 MB trong **`2.52s`** (`407.1 KB/s` goodput — nhanh gấp **1.83x** so với Reno), chuyển pha rõ nét `STARTUP` $\rightarrow$ `DRAIN` $\rightarrow$ `PROBE_BW` với **54** lần `Fast Retransmit` và **0 lần RTO Timeout**, duy trì `cwnd` cao quanh `30,800 – 40,600 B` (`22–29 MSS`).
+* Kiểm toán ring buffer qua `netstat -e 256 -j` ghi nhận **`256/256`** sự kiện (`total_recorded = 753`), `fsm = [31, 1, 0, ...]`, `zombie = 0`, `leaked = 0`.
 
 ![So sanh da thuat toan Basic vs Reno vs Google BBR tai loss 10%](cwnd_compare_loss10.png)
 
@@ -129,14 +129,14 @@ Biên dịch sạch không cảnh báo (`-Wall -Werror`) và chạy toàn bộ *
 | Bộ kiểm thử | Kết quả quan sát thực tế | Trạng thái |
 | :--- | :--- | :---: |
 | `tests/tcp/test_state.py` | 6/6 bài test (3-way handshake, RST, half-close, fragmented, 1MB, abort) | **PASS** |
-| `tests/tcp/test_edge_cases.py` | 5/5 bài test (`netstat -t` PASS, `rst=3.6ms`, abort `leaked=0/zombie=0`, 40 conn burst `tw=0` sau 2MSL) | **PASS** |
+| `tests/tcp/test_edge_cases.py` | 5/5 bài test (`netstat -t` PASS, `rst=3.8ms`, abort `leaked=0/zombie=0`, 40 conn burst `tw=0` sau 2MSL) | **PASS** |
 | `tests/http/test_http11.py` | 5/5 bài test HTTP/1.1 Keep-Alive, MIME, Worker Pool | **PASS** |
-| `tests/http/test_sendfile.py` | 3/3 bài test (`1.94s` gửi 1 MB, Keep-Alive) | **PASS** |
-| `tests/http/test_ab_stress.py` | `ab -c 50` 200/200 (`30.06s`), `leaked=0/zombie=0`, `sendfile` giảm **44.6%** CPU cycles (`9970.5M -> 5521.0M`) | **PASS** |
-| `tests/tcp/test_bbr.py` | Loss 10%: Reno TB `3.98s` (`257.4 KB/s`) vs BBR TB `2.30s` (`445.2 KB/s`) $\rightarrow$ **1.73x** | **PASS** |
-| `tests/tcp/test_hwclock.py` | Đơn điệu `0` lần lùi, RTT/delivery rate hợp lệ, tải 1 MB (`1.95s`) | **PASS** |
-| `tests/tcp/test_stress.py` | `15/15` trong `5.8s`, `free=480/512`, `min_free=471/512` | **PASS** |
-| `tests/tcp/test_week7_telemetry.py` | `netstat -E` ok, Reno `4.25s`, BBR `2.00s`, `ring_events=256/722`, BBR `['DRAIN','PROBE_BW','STARTUP']`, `leaked=0`, kiểm tra PNG/HTML/`--live` | **PASS** |
+| `tests/http/test_sendfile.py` | 3/3 bài test (`2.28s` gửi 1 MB, Keep-Alive) | **PASS** |
+| `tests/http/test_ab_stress.py` | `ab -c 50` 200/200 (`30.05s`), `leaked=0/zombie=0`, `sendfile` giảm **55.1%** CPU cycles (`9286.0M -> 4168.4M`) | **PASS** |
+| `tests/tcp/test_bbr.py` | Loss 10%: Reno TB `4.00s` (`255.8 KB/s`) vs BBR TB `1.98s` (`518.4 KB/s`) $\rightarrow$ **2.03x** | **PASS** |
+| `tests/tcp/test_hwclock.py` | Đơn điệu `0` lần lùi, RTT/delivery rate hợp lệ, tải 1 MB (`1.38s`) | **PASS** |
+| `tests/tcp/test_stress.py` | `15/15` trong `4.5s`, `free=480/512`, `min_free=470/512` | **PASS** |
+| `tests/tcp/test_week7_telemetry.py` | `netstat -E` ok, Reno `4.32s`, BBR `1.35s` (`758.7 KB/s`), `ring_events=256/699`, BBR `['DRAIN','PROBE_BW','STARTUP']`, `leaked=0`, kiểm tra PNG/HTML/`--live` | **PASS** |
 
 ---
 

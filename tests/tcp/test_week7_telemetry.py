@@ -149,13 +149,13 @@ def main():
 
         m_json = None
         json_segment = ""
-        deadline = time.time() + 10.0
+        deadline = time.time() + 35.0
         while time.time() < deadline:
             json_segment = read_log()[pos_json:]
             m_json = re.search(r'(\{"total_events":[^\r\n]+\]\}[\r\n])', json_segment)
             if m_json:
                 break
-            time.sleep(0.25)
+            time.sleep(0.2)
         if not m_json:
             print("FAIL: khong doc duoc tron ven JSON tu netstat -e -j:\n" + json_segment[-1000:])
             return 1

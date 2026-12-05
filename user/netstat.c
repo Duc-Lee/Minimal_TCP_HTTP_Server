@@ -54,24 +54,65 @@ itoa(int n, char *buf)
   buf[j] = '\0';
 }
 
-static void
-print_u64_pad(uint64 n, int width)
+static int
+u64_to_str(uint64 n, char *buf)
 {
-  char tmp[24], buf[24];
+  char tmp[24];
   int i = 0, j = 0;
   if (n == 0) {
     buf[0] = '0';
     buf[1] = '\0';
-  } else {
-    while (n > 0) {
-      tmp[i++] = (char)((n % 10) + '0');
-      n /= 10;
-    }
-    while (i > 0)
-      buf[j++] = tmp[--i];
-    buf[j] = '\0';
+    return 1;
   }
+  while (n > 0) {
+    tmp[i++] = (char)((n % 10) + '0');
+    n /= 10;
+  }
+  while (i > 0)
+    buf[j++] = tmp[--i];
+  buf[j] = '\0';
+  return j;
+}
+
+static void
+print_u64_pad(uint64 n, int width)
+{
+  char buf[24];
+  u64_to_str(n, buf);
   print_pad(buf, width);
+}
+
+#define OB_CAP 2048
+struct out_buf {
+  char data[OB_CAP];
+  int len;
+};
+
+static void
+ob_flush(struct out_buf *ob)
+{
+  if (ob->len > 0) {
+    write(1, ob->data, ob->len);
+    ob->len = 0;
+  }
+}
+
+static void
+ob_puts(struct out_buf *ob, const char *s)
+{
+  while (*s) {
+    if (ob->len >= OB_CAP)
+      ob_flush(ob);
+    ob->data[ob->len++] = *s++;
+  }
+}
+
+static void
+ob_put_u64(struct out_buf *ob, uint64 n)
+{
+  char buf[24];
+  u64_to_str(n, buf);
+  ob_puts(ob, buf);
 }
 
 // format dia chi ip:port thanh chuoi
@@ -178,21 +219,48 @@ print_events_report(int cap, int as_json)
   }
 
   if (as_json) {
-    printf("{\"total_events\":%u,\"active\":%u,\"pcb_free\":%u,\"zombie\":%u,\"fsm\":[",
-           fsm.total_events, fsm.total_active, fsm.pcb_free, fsm.zombie);
-    for (int i = 0; i < TCP_FSM_NUM_STATES; i++) {
-      printf("%s%u", i ? "," : "", fsm.counts[i]);
+    // Buffer theo lo 2KB de tranh goi 40.000+ syscall write(1, &c, 1) qua UART
+    struct out_buf *ob = (struct out_buf *)malloc(sizeof(*ob));
+    if (!ob) {
+      free(evs);
+      printf("netstat: out of memory\n");
+      exit(1);
     }
-    printf("],\"events\":[");
+    ob->len = 0;
+    ob_puts(ob, "{\"total_events\":");
+    ob_put_u64(ob, fsm.total_events);
+    ob_puts(ob, ",\"active\":");
+    ob_put_u64(ob, fsm.total_active);
+    ob_puts(ob, ",\"pcb_free\":");
+    ob_put_u64(ob, fsm.pcb_free);
+    ob_puts(ob, ",\"zombie\":");
+    ob_put_u64(ob, fsm.zombie);
+    ob_puts(ob, ",\"fsm\":[");
+    for (int i = 0; i < TCP_FSM_NUM_STATES; i++) {
+      if (i) ob_puts(ob, ",");
+      ob_put_u64(ob, fsm.counts[i]);
+    }
+    ob_puts(ob, "],\"events\":[");
     for (int i = 0; i < n; i++) {
       struct tcp_event *e = &evs[i];
-      printf("%s{\"seq\":%u,\"t_us\":%lu,\"cc\":\"%s\",\"phase\":\"%s\",\"ev\":\"%s\",\"cwnd\":%u,\"ssthresh\":%u,\"rtt_us\":%u,\"min_rtt_us\":%u,\"kbps\":%u,\"lport\":%u,\"rport\":%u}",
-             i ? "," : "", e->seq, e->tick_us, cc_name(e->cc_algo),
-             phase_name(e->cc_algo, e->bbr_state), ev_name(e->event_type),
-             e->cwnd, e->ssthresh, e->rtt_us, e->min_rtt_us,
-             e->delivery_kbps, (uint32)e->local_port, (uint32)e->remote_port);
+      if (i) ob_puts(ob, ",");
+      ob_puts(ob, "{\"seq\":"); ob_put_u64(ob, e->seq);
+      ob_puts(ob, ",\"t_us\":"); ob_put_u64(ob, e->tick_us);
+      ob_puts(ob, ",\"cc\":\""); ob_puts(ob, cc_name(e->cc_algo));
+      ob_puts(ob, "\",\"phase\":\""); ob_puts(ob, phase_name(e->cc_algo, e->bbr_state));
+      ob_puts(ob, "\",\"ev\":\""); ob_puts(ob, ev_name(e->event_type));
+      ob_puts(ob, "\",\"cwnd\":"); ob_put_u64(ob, e->cwnd);
+      ob_puts(ob, ",\"ssthresh\":"); ob_put_u64(ob, e->ssthresh);
+      ob_puts(ob, ",\"rtt_us\":"); ob_put_u64(ob, e->rtt_us);
+      ob_puts(ob, ",\"min_rtt_us\":"); ob_put_u64(ob, e->min_rtt_us);
+      ob_puts(ob, ",\"kbps\":"); ob_put_u64(ob, e->delivery_kbps);
+      ob_puts(ob, ",\"lport\":"); ob_put_u64(ob, e->local_port);
+      ob_puts(ob, ",\"rport\":"); ob_put_u64(ob, e->remote_port);
+      ob_puts(ob, "}");
     }
-    printf("]}\n");
+    ob_puts(ob, "]}\n");
+    ob_flush(ob);
+    free(ob);
     free(evs);
     return;
   }
