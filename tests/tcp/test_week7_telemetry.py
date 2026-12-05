@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.join(ROOT_DIR, "scripts"))
 
 from common.qemu import start_qemu, stop_qemu
 from plot_cwnd import (
+    open_image_viewer,
     parse_json_events,
     parse_log,
     plot_comparison,

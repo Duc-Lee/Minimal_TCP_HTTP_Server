@@ -110,9 +110,9 @@ SEQ   TIME_US     CC    PHASE      EVENT          CWND    SSTH    RTT_US  KB/S
 
 Trong lượt chạy xuất hồ sơ đầy đủ vào `doc/week_7/` (`Basic timeout=20s`, `Reno`, `BBR` tải `largefile.bin` 1 MB tại `setloss 10`):
 * **TCP Cơ bản (`setcc 2`):** Bị stall hoàn toàn qua giới hạn `20.02s` (chỉ nhận được `127,400 B`), cửa sổ kẹt phẳng tại `22,400 B` (`16 MSS`) với median `delivery_kbps = 27 KB/s`.
-* **TCP Reno (`setcc 0`):** Hoàn tất 1 MB trong **`4.62s`** (`221.5 KB/s` goodput), đường `cwnd` bị kẹp thấp theo chu kỳ cưa răng cưa kèm **45** lần `Fast Retransmit` và **13** lần `RTO Timeout`.
-* **Google BBR (`setcc 1`):** Hoàn tất 1 MB trong **`2.52s`** (`407.1 KB/s` goodput — nhanh gấp **1.83x** so với Reno), chuyển pha rõ nét `STARTUP` $\rightarrow$ `DRAIN` $\rightarrow$ `PROBE_BW` với **54** lần `Fast Retransmit` và **0 lần RTO Timeout**, duy trì `cwnd` cao quanh `30,800 – 40,600 B` (`22–29 MSS`).
-* Kiểm toán ring buffer qua `netstat -e 256 -j` ghi nhận **`256/256`** sự kiện (`total_recorded = 753`), `fsm = [31, 1, 0, ...]`, `zombie = 0`, `leaked = 0`.
+* **TCP Reno (`setcc 0`):** Hoàn tất 1 MB trong **`4.12s`** (`248.7 KB/s` goodput), đường `cwnd` bị kẹp thấp theo chu kỳ cưa răng cưa kèm **45** lần `Fast Retransmit` và **13** lần `RTO Timeout`.
+* **Google BBR (`setcc 1`):** Hoàn tất 1 MB trong **`1.31s`** (`783.4 KB/s` goodput — nhanh gấp **3.15x** so với Reno), chuyển pha rõ nét `STARTUP` $\rightarrow$ `DRAIN` $\rightarrow$ `PROBE_BW` với **54** lần `Fast Retransmit` và **0 lần RTO Timeout**, duy trì `cwnd` cao quanh `30,800 – 40,600 B` (`22–29 MSS`).
+* Kiểm toán ring buffer qua `netstat -e 256 -j` ghi nhận **`256/256`** sự kiện (`total_recorded = 719`), `fsm = [31, 1, 0, ...]`, `zombie = 0`, `leaked = 0`.
 
 ![So sanh da thuat toan Basic vs Reno vs Google BBR tai loss 10%](cwnd_compare_loss10.png)
 
