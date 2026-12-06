@@ -1,136 +1,107 @@
-# Minimal TCP/IP Stack & HTTP Server in xv6-riscv
+# Minimal TCP/IP Stack & HTTP/1.1 Server in xv6-riscv
 
-A minimal in-kernel TCP/IP network stack, BSD socket layer, and HTTP/1.0 server implemented on xv6 (64-bit RISC-V).
+An in-kernel TCP/IP network stack, BSD socket layer, zero-copy HTTP/1.1 web server, and real-time telemetry suite built on xv6 (64-bit RISC-V).
 
 ## Features
 
-- **Driver (E1000)**: Intel 82540EM DMA ring buffer (16 TX/RX descriptors) with hardware interrupt handling (`RXT0`). Includes an in-driver configurable packet loss simulator (0%–100%) controllable via system calls (`sys_set_loss_rate`, `sys_get_loss_rate`) and user utility (`setloss`).
-- **Ethernet & ARP**: Ethernet II frame encapsulation, dynamic ARP cache with expiration, broadcast request, reply handling, and leak-free pending queue.
-- **IPv4**: IPv4 header parsing/generation, RFC 1071 ones-complement checksum.
-- **TCP (RFC 793)**: Full 11-state FSM, 4-tuple PCB lookup, sliding window flow control, half-close (`TCP_CLOSE_WAIT`), RFC 793 `RST` handling for client timeout/abort, dynamic RTO calculation (Jacobson/Karels, RFC 6298) calibrated to 10 Hz hardware timer, and Fast Retransmit on 3 duplicate ACKs (RFC 5681).
-- **Socket API**: BSD-style syscalls (`socket`, `bind`, `listen`, `accept`, `connect`, `set_loss_rate`, `get_loss_rate`) integrated into xv6 VFS as `FD_SOCK` files with deadlock-free buffer allocation (`mbufalloc_wait`).
-- **HTTP Server**: User-space HTTP/1.0 daemon (`httpd`) serving static files and streaming 1 MB test payloads with reliable delivery under 10% packet loss (completes in 4 seconds at ~252.5 KB/s with matching SHA-256 hash).
+- **E1000 NIC Driver (`kernel/e1000.c`)**: Intel 82540EM PCI driver with 32 TX / 32 RX DMA descriptors, hardware interrupt handling (`RXT0`), eager TX descriptor reclaim, and a runtime packet-loss simulator (`0%–100%`) controlled via `setloss`.
+- **Zero-Leak Memory Pool (`kernel/mbuf.c`)**: Fixed 512-buffer `mbuf` pool with reference counting, blocking allocation (`mbufalloc_wait`), and full-stack memory auditing (`sys_memaudit`, including O(1) `NETAUDIT_FAST` polling mode).
+- **Ethernet, ARP & IPv4 (`kernel/eth.c`, `arp.c`, `ip.c`, `checksum.c`)**: Ethernet II framing, ARP cache with expiry and bounded pending queue, IPv4 header handling, and RFC 1071 checksum.
+- **TCP Stack (`kernel/tcp*.c`)**:
+  - 11-state RFC 793 FSM, 32-slot PCB pool with FIFO accept backlog, `TIME_WAIT` 2MSL cleanup, half-close, `RST` abort handling, and Out-of-Order (OOO) reassembly queue.
+  - Window Scale (RFC 7323), Jacobson/Karels RTO (RFC 6298), Fast Retransmit & Fast Recovery (RFC 5681).
+  - Switchable congestion control (`setcc`): TCP Reno, 4-phase Google BBR (`STARTUP`, `DRAIN`, `PROBE_BW`, `PROBE_RTT`), and Basic fixed-window baseline.
+  - Microsecond hardware timing via RISC-V `rdtime` / `rdcycle` (`kernel/hwclock.c`) and a 256-entry kernel `cwnd`/FSM event ring buffer (`sys_tcpevents`).
+- **Storage, Socket VFS & Zero-Copy (`kernel/sock.c`, `sysnet.c`, `fs.c`)**: Doubly-indirect block support for 1 MB+ files (`largefile.bin`), BSD socket syscalls mapped onto xv6 `FD_SOCK` descriptors, and `sys_sendfile()` transferring directly from disk buffer cache into `mbuf` chains without user-space copies.
+- **HTTP/1.1 Server & Telemetry (`user/httpd.c`, `user/index.html`, `user/tcptrace.c`)**:
+  - Pre-fork 8-worker HTTP/1.1 server supporting persistent Keep-Alive connections, static files, `sys_sendfile()` (or `?rw=1` / `-r` fallback), and JSON telemetry endpoints (`/api/metrics`, `/api/events`).
+  - Self-contained offline Live Monitoring Dashboard (`user/index.html`) plotting live `cwnd`/BBR phases, 512-`mbuf` audit bars, NIC/RTT metrics, FSM counts, and `sendfile` vs `read/write` CPU cycles.
+  - In-guest CLI diagnostics: `netstat`, `memaudit`, `tcptrace` (ANSI + `cwnd` sparkline), `hwclock`, `setcc`, and `setloss`.
 
-## Project Structure
+## Layout
 
-```
-kernel/
-├── e1000.c, e1000_dev.h   # E1000 PCI NIC driver & configurable packet loss filter
-├── eth.c                  # Ethernet framing (L2)
-├── arp.c                  # ARP resolution and cache
-├── ip.c                   # IPv4 input/output (L3)
-├── checksum.c             # RFC 1071 Internet checksum
-├── tcp.c                  # TCP PCB management, connection hash table, timer process
-├── tcp_input.c            # TCP state transitions, ACK processing, RST recovery, fast retransmit
-├── tcp_output.c           # TCP segment formatting, metadata tracking, and retransmission queue
-├── tcp_timer.c            # Jacobson/Karels RTO update & periodic tick handler (10 Hz)
-├── ringbuf.c              # Lock-protected FIFO ring buffer for sockets
-├── sock.c, sysnet.c       # Socket abstraction, VFS integration, network syscalls
-└── net.h                  # Network headers, structs, and protocol constants
-user/
-├── httpd.c                # HTTP/1.0 web server implementation
-├── setloss.c              # Command-line utility to configure packet loss rate (0% - 100%)
-└── user.h                 # User-space syscall prototypes
-doc/
-├── README.md              # Mục lục tiến trình thực hiện của 3 thành viên theo tuần
-└── week_1/ .. week_6/     # Báo cáo tiến trình chi tiết của 3 thành viên theo từng tuần
-plans/
-├── README.md              # Kế hoạch tổng thể 6 tuần & Ma trận phân công (33%-33%-33%)
-├── members/               # Kế hoạch chi tiết 6 tuần từng thành viên (TV1, TV2, TV3)
-└── weeks/                 # Kế hoạch phối hợp từng tuần (Tuần 1 đến Tuần 6)
-```
-
-- **Báo cáo tiến trình từng thành viên theo tuần:** [doc/README.md](doc/README.md)
-  - [Tuần 1](doc/week_1): [Phùng Huy Hoàng](doc/week_1/Phùng%20Huy%20Hoàng%20-%2020233414.md) (Giai đoạn 2) | [Nguyễn Vũ Hiệp](doc/week_1/Nguyễn%20Vũ%20Hiệp%20-%2020233392.md) | [Lê Anh Đức](doc/week_1/Lê%20Anh%20Đức%20-%2020233324.md) (Giai đoạn 1)
-  - [Tuần 2](doc/week_2) | [Tuần 3](doc/week_3) | [Tuần 4](doc/week_4) | [Tuần 5](doc/week_5) | [Tuần 6](doc/week_6)
-- **Kế hoạch 6 tuần & Phân công nhiệm vụ chi tiết:** [plans/README.md](plans/README.md)
-  - [Thành viên 1 (Hạ tầng mạng, mbuf, loss simulator & RTO)](plans/members/member_1_tv1.md)
-  - [Thành viên 2 (Tầng giao vận TCP, Out-of-Order & Tắc nghẽn Reno/BBR)](plans/members/member_2_tv2.md)
-  - [Thành viên 3 (Hệ thống tệp 1MB, Socket VFS, Multi-worker HTTP & Trực quan hóa)](plans/members/member_3_tv3.md)
-  - Lộ trình từng tuần: [Tuần 1](plans/weeks/week_1.md) | [Tuần 2](plans/weeks/week_2.md) | [Tuần 3](plans/weeks/week_3.md) | [Tuần 4](plans/weeks/week_4.md) | [Tuần 5](plans/weeks/week_5.md) | [Tuần 6](plans/weeks/week_6.md)
+- `kernel/` — E1000 driver, `mbuf` pool, Ethernet/ARP/IPv4/TCP stack, socket VFS, `sendfile`, and `hwclock`.
+- `user/` — `httpd`, offline dashboard (`index.html`), and CLI tools (`netstat`, `memaudit`, `tcptrace`, `hwclock`, `setcc`, `setloss`).
+- `tests/` — Automated QEMU-based TCP/HTTP regression suites (`run_tests.py`).
+- `scripts/` — Demo benchmarks and `cwnd` plotting utility (`plot_cwnd.py`).
 
 ## Requirements
 
-Install the RISC-V cross-compiler and QEMU:
+On Ubuntu / Debian:
 
 ```bash
 sudo apt update
-sudo apt install -y gcc-riscv64-linux-gnu qemu-system-misc python3
+sudo apt install -y gcc-riscv64-linux-gnu qemu-system-riscv python3
+```
+
+Optional tools for concurrency benchmarks and chart rendering:
+
+```bash
+sudo apt install -y apache2-utils python3-pil
 ```
 
 ## Build and Run
 
-1. Compile kernel and user programs:
+1. Build the kernel and filesystem image:
    ```bash
-   make clean
    make -j$(nproc)
+   make fs.img
    ```
 
-2. Start xv6 in QEMU:
+2. Boot xv6 in QEMU (forwards host `127.0.0.1:20080` to guest port `80`):
    ```bash
    make qemu
    ```
-   *(Exit QEMU: press `Ctrl-A` then `x`)*
+   *(Exit QEMU: press `Ctrl-A` then `x`.)*
 
-## Testing
+3. Start the HTTP server inside the xv6 shell:
+   ```sh
+   $ httpd &
+   httpd: port 80
+   ```
 
-QEMU forwards host port `20080` to guest port `80` (`hostfwd=tcp::20080-:80`).
+4. Access from the host machine:
+   - Live Dashboard: open `http://127.0.0.1:20080/` in a browser.
+   - Telemetry JSON: `curl http://127.0.0.1:20080/api/metrics`
+   - 1 MB file download: `curl -o dl.bin http://127.0.0.1:20080/largefile.bin`
 
-### 1. Configure Packet Loss Rate (xv6 shell)
+## xv6 Shell Utilities
 
-The in-driver loss rate can be inspected and updated at runtime:
+| Command | Description |
+|---|---|
+| `httpd [-r] [-b] [port]` | Start 8-worker HTTP/1.1 server (`-r`: force `read/write`, `-b`: print `rdcycle` benchmark logs). |
+| `setcc [0\|1\|2\|reno\|bbr\|basic\|status]` | Switch congestion control algorithm at runtime (`0`: Reno, `1`: BBR, `2`: Basic). |
+| `setloss <0..100>` | Configure simulated TX packet drop percentage in the E1000 driver. |
+| `netstat [-a\|-d\|-e [N] [-j]\|-E\|-t]` | Inspect TCP connections, dump kernel event ring buffer, or run kernel selftests. |
+| `memaudit [-f] [-w] [-j] [-q <sec>]` | Verify 512/512 `mbuf` accounting (`leaked=0`, `zombie=0`) or stream L2/L3 telemetry. |
+| `tcptrace [-p] [frames]` | Real-time console monitor showing FSM states, BBR phase, bars, and `cwnd` sparkline. |
+| `hwclock [rtt [n]]` | Inspect RISC-V timebase calibration and live per-connection RTT / delivery rate. |
 
-```sh
-$ setloss
-Current E1000 packet loss rate: 10%
-Usage: setloss <rate_percent (0-100)>
+## Testing and Demos
 
-$ setloss 0
-E1000 packet loss rate set to 0%
+Run the full automated network and HTTP regression suite:
 
-$ setloss 10
-E1000 packet loss rate set to 10%
-```
-
-### 2. Start the HTTP server
-
-Inside the xv6 shell:
-```sh
-$ httpd
-Starting xv6 httpd server (HTTP/1.0) on port 80...
-```
-
-### 3. Basic HTTP GET (Host)
-
-From the Linux host terminal:
 ```bash
-curl -v http://127.0.0.1:20080/README
+python3 tests/run_tests.py
 ```
 
-### 4. 1 MB Transfer Test with 10% Packet Loss
+Run a subset by keyword (e.g., `bbr`, `sendfile`, `telemetry`):
 
-The server exposes `/file1mb` which serves a deterministic 1,048,576-byte stream generated by `(i * 37 + 13) & 0xff`. Even with 10% packet drops enabled in the E1000 driver, TCP retransmissions ensure reliable delivery.
-
-Download the file:
 ```bash
-curl --max-time 60 http://127.0.0.1:20080/file1mb -o downloaded_1mb.bin
+python3 tests/run_tests.py web_telemetry
 ```
 
-Generate the reference file and verify the SHA-256 hash:
+Run the end-to-end demo scripts (pass `--no-open` in headless environments):
+
 ```bash
-python3 -c 'open("expected_1mb.bin", "wb").write(bytes(((i * 37 + 13) & 0xff) for i in range(1048576)))'
-sha256sum downloaded_1mb.bin expected_1mb.bin
+./scripts/demo1_core_1mb_loss10.sh --no-open
+./scripts/demo2_reno_vs_bbr.sh --no-open
+./scripts/demo3_sendfile_benchmark.sh --no-open
+./scripts/demo4_ab_concurrency.sh --no-open
 ```
 
-Expected output:
-```text
-c4e1ab33a4d2f0d7be4e6be6c387096da51a28bad003f71309bb774f75139111  downloaded_1mb.bin
-c4e1ab33a4d2f0d7be4e6be6c387096da51a28bad003f71309bb774f75139111  expected_1mb.bin
-```
+Run original xv6 kernel regression tests:
 
-### 5. Regression Tests
-
-Run original xv6 system call tests to verify kernel stability:
 ```bash
 python3 ./test-xv6.py usertests
 ```
@@ -141,7 +112,9 @@ python3 ./test-xv6.py usertests
 - RFC 793: Transmission Control Protocol (TCP)
 - RFC 826: Ethernet Address Resolution Protocol (ARP)
 - RFC 1071: Computing the Internet Checksum
-- RFC 5681: TCP Congestion Control & Fast Retransmit
+- RFC 5681: TCP Congestion Control
 - RFC 6298: Computing TCP's Retransmission Timer
+- RFC 7323: TCP Extensions for High Performance (Window Scale)
+- BBR Congestion Control (Cardwell et al., ACM Queue 2016)
 - Intel 8254x 1000BASE-T Software Developer's Manual (E1000)
 - MIT 6.S081 / xv6-riscv (https://github.com/mit-pdos/xv6-riscv)
