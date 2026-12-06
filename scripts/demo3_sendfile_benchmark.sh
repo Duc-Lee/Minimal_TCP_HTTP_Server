@@ -7,7 +7,18 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
 BASE_PORT="${PORT:-20184}"
-ROUNDS="${1:-3}"
+ROUNDS="3"
+NO_OPEN=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-open) NO_OPEN=1 ;;
+    *) ROUNDS="$1" ;;
+  esac
+  shift
+done
+if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+  NO_OPEN=1
+fi
 TMP_DIR="$(mktemp -d /tmp/xv6_demo3.XXXXXX)"
 QEMU_PID=""
 
@@ -69,6 +80,7 @@ measure_mode() {
     elapsed=$((elapsed + 1))
   done
   sleep 0.4
+  echo "  -> Live Web Dashboard ($label): http://127.0.0.1:${port}/" >&2
 
   # lam nong arp truoc khi do
   curl -s -S -o /dev/null -m 30 "http://127.0.0.1:${port}/README"
@@ -141,4 +153,56 @@ printf "%-24s | %-18s | %-11s | %-9s | %-6s\n" "read() + write() (512B)" "${RW_M
 printf "%-24s | %-18s | %-11s | %-9s | %-6s\n" "Zero-Copy sys_sendfile" "${SF_MCYC} M cycles" "${SF_SYS}" "${SF_TIME} s" "KHOP"
 echo "----------------------------------------------------------------------------"
 echo "tai nguyen cpu tiet kiem duoc: ${SAVED_PCT}% (loai bo sao chep qua user-space)"
+
+# ve bieu do ASCII va PNG so sanh chi phi CPU
+echo ""
+python3 - "$RW_MCYC" "$SF_MCYC" "$RW_SYS" "$SF_SYS" "$SAVED_PCT" "$NO_OPEN" <<'PY'
+import shutil, subprocess, sys
+
+rw_m = float(sys.argv[1])
+sf_m = float(sys.argv[2])
+rw_sys = int(sys.argv[3] or 0)
+sf_sys = int(sys.argv[4] or 0)
+saved = sys.argv[5]
+no_open = int(sys.argv[6])
+
+mx = max(rw_m, sf_m, 1.0)
+rw_bar = "#" * max(1, int(round(36 * rw_m / mx)))
+sf_bar = "#" * max(1, int(round(36 * sf_m / mx)))
+print("bieu do truc quan chu ky CPU (thap hon la tot hon):")
+print(f"  read()+write() : [{rw_bar:<36}] {rw_m:.2f} M cycles ({rw_sys} syscalls)")
+print(f"  sys_sendfile() : [{sf_bar:<36}] {sf_m:.2f} M cycles ({sf_sys} syscalls)  [-{saved}%]")
+
+try:
+    from PIL import Image, ImageDraw, ImageFont
+except ImportError:
+    sys.exit(0)
+
+out_png = "/tmp/demo3_sendfile_chart.png"
+W, H = 760, 320
+img = Image.new("RGB", (W, H), (248, 250, 252))
+draw = ImageDraw.Draw(img)
+draw.rectangle([16, 16, W - 16, H - 16], fill=(255, 255, 255), outline=(203, 213, 225), width=2)
+draw.text((34, 30), f"Zero-Copy sys_sendfile vs read()/write() - 1 MB ({saved}% CPU Saved)", fill=(15, 23, 42))
+
+bar_x0, bar_w_max = 220, 440
+rows = [
+    (f"read() + write()\n({rw_sys} syscalls)", rw_m, (234, 88, 12)),
+    (f"Zero-Copy sendfile\n({sf_sys} syscalls)", sf_m, (22, 163, 74)),
+]
+for idx, (lbl, val, col) in enumerate(rows):
+    y = 95 + idx * 85
+    draw.text((34, y + 8), lbl, fill=(30, 41, 59))
+    bw = max(12, int(bar_w_max * val / mx))
+    draw.rectangle([bar_x0, y + 6, bar_x0 + bw, y + 46], fill=col)
+    draw.text((bar_x0 + bw + 12, y + 18), f"{val:.2f} M cycles", fill=(15, 23, 42))
+
+draw.text((34, H - 48), f"Ket qua: Zero-Copy giam {saved}% chu ky CPU rdcycle() tren RISC-V", fill=(22, 163, 74))
+img.save(out_png)
+print(f"bieu do PNG: {out_png}")
+
+if not no_open and shutil.which("xdg-open"):
+    subprocess.Popen(["xdg-open", out_png], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+PY
+
 echo "ket luan: PASS"

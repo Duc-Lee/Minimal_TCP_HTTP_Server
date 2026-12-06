@@ -8,7 +8,15 @@ cd "$ROOT_DIR"
 
 PORT="${PORT:-20180}"
 RST_PORT=$((PORT + 1))
-LOSS_RATE="${1:-10}"
+LOSS_RATE="10"
+NO_OPEN=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-open) NO_OPEN=1 ;;
+    *) LOSS_RATE="$1" ;;
+  esac
+  shift
+done
 TMP_DIR="$(mktemp -d /tmp/xv6_demo1.XXXXXX)"
 FIFO="$TMP_DIR/qemu.in"
 LOG="$TMP_DIR/qemu.log"
@@ -75,6 +83,7 @@ if ! wait_log "httpd: port 80" 8; then
 fi
 sleep 0.5
 
+echo "-> Live Web Dashboard: http://127.0.0.1:${PORT}/ (API: /api/metrics)"
 echo "-> cau hinh e1000 packet loss = ${LOSS_RATE}%, bat dau tai largefile.bin (1,048,576 bytes)..."
 CURL_OUT=$(curl -s -S -o "$DL_FILE" -m 90 \
   -w "%{http_code} %{size_download} %{time_total} %{speed_download}" \
@@ -102,6 +111,20 @@ if [ "$HTTP_CODE" != "200" ] || [ "$DL_SIZE" != "1048576" ] || [ "$SRC_SHA" != "
 fi
 
 echo "setloss 0" >&3
+METRICS_JSON="$TMP_DIR/metrics.json"
+curl -s -S -m 10 "http://127.0.0.1:${PORT}/api/metrics" -o "$METRICS_JSON" || true
+if [ -s "$METRICS_JSON" ]; then
+  echo ""
+  echo "telemetry live (/api/metrics):"
+  python3 - "$METRICS_JSON" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+m, n, f = d.get("mem", {}), d.get("nic", {}), d.get("fsm", {})
+print(f"  cc={d.get('cc_name')} loss={d.get('loss_rate')}% | mbuf={m.get('free')}/{m.get('total')} leaked={m.get('leaked')}")
+print(f"  nic tx={n.get('tx_pkts')} rx={n.get('rx_pkts')} loss_sim={n.get('tx_drop_sim')} | fsm zombie={f.get('zombie')} events={f.get('total_events')}")
+PY
+fi
+
 echo "memaudit -f -w 15" >&3
 if ! wait_log "memaudit: (PASS|FAIL)" 20; then
   echo "loi: khong doc duoc bien ban memaudit"

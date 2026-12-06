@@ -14,8 +14,8 @@ import sys
 import time
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-sys.path.insert(0, os.path.join(ROOT_DIR, "tests"))
-sys.path.insert(0, os.path.join(ROOT_DIR, "scripts"))
+sys.path.append(os.path.join(ROOT_DIR, "tests"))
+sys.path.append(os.path.join(ROOT_DIR, "scripts"))
 
 from common.qemu import start_qemu, stop_qemu
 from plot_cwnd import (
@@ -61,6 +61,7 @@ def curl_download(url, timeout=55):
 
 
 def run_trace_transfer(proc, url, algo_code, loss_rate, trace_path, timeout=55):
+    assert proc is not None and proc.stdin is not None
     proc.stdin.write(f"setcc {algo_code}\nsetloss {loss_rate}\n".encode())
     proc.stdin.flush()
     time.sleep(0.5)
@@ -96,6 +97,8 @@ def main():
     json_out = os.path.join(out_dir, "tcpevents_snapshot.json")
 
     proc = start_qemu(boot_cmd=None, log_file=LOG_PATH, port=args.port, rst_port=rst_port)
+    if proc is None or proc.stdin is None:
+        raise RuntimeError(f"Khong khoi dong duoc QEMU tren port {args.port}")
     try:
         # 1. Kiem thu kernel ring buffer & FSM selftest qua netstat -E
         print("1. Kernel event ring buffer & FSM selftest (netstat -E):", flush=True)

@@ -1,0 +1,10 @@
+[tool.pyrefly]
+search-path = [".", "tests", "scripts"]
+site-packages-path = ["/usr/lib/python3/dist-packages"]
+ignore-missing-imports = ["matplotlib", "matplotlib.*"]
+project-excludes = [".venv", "**/.venv", "**/__pycache__"]
+
+[tool.pyright]
+extraPaths = ["tests", "scripts"]
+exclude = [".venv", "**/__pycache__"]
+pythonVersion = "3.13"

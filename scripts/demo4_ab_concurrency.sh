@@ -8,6 +8,15 @@ cd "$ROOT_DIR"
 
 PORT="${PORT:-20188}"
 RST_PORT=$((PORT + 1))
+NO_OPEN=0
+POS_ARGS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-open) NO_OPEN=1 ;;
+    *) POS_ARGS+=("$1") ;;
+  esac
+  shift
+done
 TMP_DIR="$(mktemp -d /tmp/xv6_demo4.XXXXXX)"
 FIFO="$TMP_DIR/qemu.in"
 LOG="$TMP_DIR/qemu.log"
@@ -133,12 +142,25 @@ fi
 echo "httpd &" >&3
 wait_log "httpd: port 80" 8
 sleep 0.5
+echo "-> Live Web Dashboard: http://127.0.0.1:${PORT}/ (API: /api/metrics)"
 
-if [ $# -ge 2 ]; then
-  run_bench_case "$1" "$2"
+if [ "${#POS_ARGS[@]}" -ge 2 ]; then
+  run_bench_case "${POS_ARGS[0]}" "${POS_ARGS[1]}"
 else
   run_bench_case 200 8
   run_bench_case 200 50
+fi
+
+curl -s -S -m 10 "http://127.0.0.1:${PORT}/api/metrics" -o "$TMP_DIR/metrics.json" || true
+if [ -s "$TMP_DIR/metrics.json" ]; then
+  echo ""
+  echo "--- Telemetry live (/api/metrics) truoc memaudit ---"
+  python3 - "$TMP_DIR/metrics.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+m, f, n = d.get("mem", {}), d.get("fsm", {}), d.get("nic", {})
+print(f"  mbuf={m.get('free')}/{m.get('total')} leaked={m.get('leaked')} | fsm active={f.get('active')} tw={f.get('time_wait')} zombie={f.get('zombie')} | nic tx={n.get('tx_pkts')}")
+PY
 fi
 
 echo ""
