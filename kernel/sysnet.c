@@ -244,9 +244,14 @@ net_audit_print(struct net_audit *a)
   printk("[memaudit] arp: valid=%d pending_entries=%d pending_mbufs=%d\n",
          a->arp_valid, a->arp_pending_entries, a->arp_pending_mbufs);
   printk("[memaudit] tcp: pcb_free=%d/%d listen=%d conns=%d time_wait=%d "
-         "zombie=%d rtx_mbufs=%d ooo_mbufs=%d\n",
+         "zombie=%d rtx_mbufs=%d ooo_mbufs=%d rto_backoff=%d\n",
          a->tcp_pcb_free, a->tcp_pcb_total, a->tcp_listen, a->tcp_conns,
-         a->tcp_time_wait, a->tcp_zombie, a->tcp_rtx_mbufs, a->tcp_ooo_mbufs);
+         a->tcp_time_wait, a->tcp_zombie, a->tcp_rtx_mbufs, a->tcp_ooo_mbufs,
+         a->rto_backoff_count);
+  printk("[memaudit] telemetry: ts_us=%lu tx_bytes=%lu rx_bytes=%lu "
+         "rx_peak=%d tx_peak=%d arp_res=%d arp_miss=%d\n",
+         a->ts_us, a->tx_bytes, a->rx_bytes, a->rx_ring_peak,
+         a->tx_inflight_max, a->arp_resolve_count, a->arp_miss_count);
   printk("[memaudit] accounted=%d/%d leaked=%d\n", a->accounted,
          a->mbuf_total, a->leaked);
 }

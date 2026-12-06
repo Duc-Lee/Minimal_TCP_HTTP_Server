@@ -32,18 +32,22 @@ static struct mbuf *rx_mbufs[RX_RING_SIZE];
 static uint32 tx_tail;  // slot ke tiep driver se ghi (ban sao cua tdt)
 static uint32 tx_clean; // slot cu nhat chua thu hoi
 static int tx_inflight; // so slot dang giu mbuf
+static int rx_ring_inited; // so slot rx da gan mbuf (RX_RING_SIZE sau e1000_init)
 
 // thong ke driver. tx_* bao ve boi e1000_lock; rx_* chi cap nhat trong
 // e1000_intr (plic chi giao irq e1000 cho 1 hart tai 1 thoi diem).
 static struct {
-  uint tx_packets;     // goi da dua xuong card
-  uint tx_reclaimed;   // descriptor tx da thu hoi mbuf
-  uint tx_ring_full;   // goi bi drop vi tx ring day
-  uint tx_loss_sim;    // goi bi drop boi bo gia lap mat goi (setloss)
-  int tx_inflight_max; // so slot tx in-flight cao nhat tung thay
-  uint rx_packets;     // goi nhan chuyen len eth_input
-  uint rx_nombuf;      // goi nhan bi drop vi het mbuf de bu vao ring
-  uint rx_overrun;     // so lan card bao rx overrun (ring het descriptor)
+  uint   tx_packets;     // goi da dua xuong card
+  uint64 tx_bytes;       // tong byte da dua xuong card (tuan 7)
+  uint   tx_reclaimed;   // descriptor tx da thu hoi mbuf
+  uint   tx_ring_full;   // goi bi drop vi tx ring day
+  uint   tx_loss_sim;    // goi bi drop boi bo gia lap mat goi (setloss)
+  int    tx_inflight_max;// so slot tx in-flight cao nhat tung thay
+  uint   rx_packets;     // goi nhan chuyen len eth_input
+  uint64 rx_bytes;       // tong byte da nhan chuyen len eth_input (tuan 7)
+  uint   rx_nombuf;      // goi nhan bi drop vi het mbuf de bu vao ring
+  uint   rx_overrun;     // so lan card bao rx overrun (ring het descriptor)
+  int    rx_ring_peak;   // dinh so goi cho xu ly dong thoi tren rx ring (tuan 7)
 } e1000_stats;
 
 static int
@@ -137,6 +141,7 @@ e1000_init(uint32 *e1000_regs)
     rx_ring[i].addr = (uint64)rx_mbufs[i]->head;
     rx_ring[i].status = 0;
   }
+  rx_ring_inited = RX_RING_SIZE;
 
   // nap dia chi mac vao thanh ghi ra[0]
   uint32 mac_lo = local_mac[0] | (local_mac[1] << 8) | (local_mac[2] << 16) |
@@ -198,36 +203,46 @@ e1000_tx_reclaim_locked(void)
   return n;
 }
 
-// tuan 6: kiem toan mbuf do driver giu.
-// thu hoi ngay cac descriptor tx da gui xong (dd=1) de khong tinh nham mbuf
-// "da gui nhung chua don" thanh ro ri, sau do dem:
-//   - rx ring: dem so slot thuc su tro toi mbuf (phai = RX_RING_SIZE)
-//   - tx ring: so slot con giu mbuf, doi chieu voi tx_inflight
+// tuan 6 & 7: kiem toan mbuf do driver giu & telemetry NIC.
+// - fast == 0: thu hoi ngay cac descriptor tx da gui xong (dd=1) va quet truc
+//   tiep rx_mbufs[]/tx_mbufs[] de xac minh tuyet doi.
+// - fast != 0 (NETAUDIT_FAST): doc nhanh O(1) chi so phan mem & bo dem,
+//   giu khoa e1000_lock cuc ngan cho polling 300ms cua Live Dashboard.
 void
-e1000_audit(struct net_audit *a)
+e1000_audit(struct net_audit *a, int fast)
 {
   acquire(&e1000_lock);
-  e1000_tx_reclaim_locked();
+  if (fast) {
+    a->rx_ring_held = rx_ring_inited;
+    a->tx_inflight = tx_inflight;
+  } else {
+    e1000_tx_reclaim_locked();
 
-  int rx_held = 0;
-  for (int i = 0; i < RX_RING_SIZE; i++)
-    if (rx_mbufs[i])
-      rx_held++;
+    int rx_held = 0;
+    for (int i = 0; i < RX_RING_SIZE; i++)
+      if (rx_mbufs[i])
+        rx_held++;
 
-  int tx_held = 0;
-  for (int i = 0; i < TX_RING_SIZE; i++)
-    if (tx_mbufs[i])
-      tx_held++;
+    int tx_held = 0;
+    for (int i = 0; i < TX_RING_SIZE; i++)
+      if (tx_mbufs[i])
+        tx_held++;
 
-  a->rx_ring_held = rx_held;
-  // tx_held la so mbuf that su con tro tren ring; neu lech voi tx_inflight
-  // (bug quan ly chi so) thi lay so lon hon de khong che giau ro ri
-  a->tx_inflight = tx_held > tx_inflight ? tx_held : tx_inflight;
+    a->rx_ring_held = rx_held;
+    // tx_held la so mbuf that su con tro tren ring; neu lech voi tx_inflight
+    // (bug quan ly chi so) thi lay so lon hon de khong che giau ro ri
+    a->tx_inflight = tx_held > tx_inflight ? tx_held : tx_inflight;
+  }
+
   a->tx_packets = e1000_stats.tx_packets;
+  a->tx_bytes = e1000_stats.tx_bytes;
   a->tx_loss_sim = e1000_stats.tx_loss_sim;
   a->tx_ring_full = e1000_stats.tx_ring_full;
+  a->tx_inflight_max = e1000_stats.tx_inflight_max;
   a->rx_packets = e1000_stats.rx_packets;
+  a->rx_bytes = e1000_stats.rx_bytes;
   a->rx_nombuf = e1000_stats.rx_nombuf;
+  a->rx_ring_peak = e1000_stats.rx_ring_peak;
   a->loss_rate = packet_loss_rate;
   release(&e1000_lock);
 }
@@ -286,6 +301,7 @@ e1000_transmit(struct mbuf *m)
   if (tx_inflight > e1000_stats.tx_inflight_max)
     e1000_stats.tx_inflight_max = tx_inflight;
   e1000_stats.tx_packets++;
+  e1000_stats.tx_bytes += m->len;
 
   // descriptor phai ghi xong vao ram truoc khi bao card qua tdt
   __sync_synchronize();
@@ -299,6 +315,8 @@ e1000_transmit(struct mbuf *m)
 void
 e1000_recv(void)
 {
+  int batch = 0;
+
   for (;;) {
     uint32 rdt = regs[E1000_RDT / 4];
     uint32 next = (rdt + 1) % RX_RING_SIZE;
@@ -307,8 +325,19 @@ e1000_recv(void)
     if (!(desc_status(&d->status) & E1000_RXD_STAT_DD))
       break;
 
+    if (batch == 0) {
+      uint32 rdh = regs[E1000_RDH / 4];
+      int queued = (int)((rdh - next + RX_RING_SIZE) % RX_RING_SIZE);
+      if (queued == 0)
+        queued = RX_RING_SIZE;
+      if (queued > e1000_stats.rx_ring_peak)
+        e1000_stats.rx_ring_peak = queued;
+    }
+    batch++;
+
     struct mbuf *m = rx_mbufs[next];
-    m->len = d->length;
+    uint32 pkt_len = d->length;
+    m->len = pkt_len;
 
     // cap mbuf moi bu vao slot
     struct mbuf *newm = mbufalloc(0);
@@ -340,10 +369,14 @@ e1000_recv(void)
     __sync_synchronize();
     regs[E1000_RDT / 4] = next;
     e1000_stats.rx_packets++;
+    e1000_stats.rx_bytes += pkt_len;
 
     // chuyen len eth_input, khong giu lock tranh deadlock
     eth_input(m);
   }
+
+  if (batch > e1000_stats.rx_ring_peak)
+    e1000_stats.rx_ring_peak = (batch > RX_RING_SIZE) ? RX_RING_SIZE : batch;
 }
 
 // xu ly ngat card e1000

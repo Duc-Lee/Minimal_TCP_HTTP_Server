@@ -303,6 +303,7 @@ tcp_timer_process(void)
 
       // exponential backoff
       pcb->backoff++;
+      tcp_timer_record_backoff();
       m->retransmitted = 1; // karn: khong lay mau rtt tu segment nay
       pcb->rto = pcb->rto * 2;
       if (pcb->rto > RTO_MAX)
@@ -377,7 +378,7 @@ tcp_timer_process(void)
 // pcb "zombie": state CLOSED, khong con socket nao tro toi (sock == 0) nhung
 // lai khong nam trong free_list -> khong bao gio duoc thu hoi.
 static void
-tcp_scan_pool(struct net_audit *a, struct tcp_fsm_counts *fsm)
+tcp_scan_pool(struct net_audit *a, struct tcp_fsm_counts *fsm, int fast)
 {
   char in_free[TCP_PCB_POOL_SIZE];
   int nfree = 0, listen = 0, conns = 0, tw = 0, zombie = 0;
@@ -399,6 +400,11 @@ tcp_scan_pool(struct net_audit *a, struct tcp_fsm_counts *fsm)
     fsm->counts[TCP_CLOSED] = (uint32)nfree;
 
   for (int i = 0; i < TCP_PCB_POOL_SIZE; i++) {
+    // fast mode (NETAUDIT_FAST): bo qua cac pcb dang trong free_list de giam
+    // thoi gian giu khoa khi Dashboard polling 300ms
+    if (fast && in_free[i])
+      continue;
+
     struct tcp_pcb *pcb = &tcp_mgr.pcbs[i];
     acquire(&pcb->lock);
     if (a) {
@@ -445,6 +451,7 @@ tcp_scan_pool(struct net_audit *a, struct tcp_fsm_counts *fsm)
     a->tcp_zombie = zombie;
     a->tcp_rtx_mbufs = rtx;
     a->tcp_ooo_mbufs = ooo;
+    a->rto_backoff_count = tcp_timer_backoff_count();
   }
   if (fsm) {
     fsm->pcb_free = (uint32)nfree;
@@ -454,9 +461,9 @@ tcp_scan_pool(struct net_audit *a, struct tcp_fsm_counts *fsm)
 }
 
 void
-tcp_audit(struct net_audit *a)
+tcp_audit(struct net_audit *a, int fast)
 {
-  tcp_scan_pool(a, 0);
+  tcp_scan_pool(a, 0, fast);
 }
 
 int
@@ -464,24 +471,28 @@ tcp_get_fsm_counts(struct tcp_fsm_counts *fsm)
 {
   if (!fsm)
     return -1;
-  tcp_scan_pool(0, fsm);
+  tcp_scan_pool(0, fsm, 0);
   return 0;
 }
 
-// tong hop bien ban kiem toan toan bo ngan xep mang
+// tong hop bien ban kiem toan & telemetry toan bo ngan xep mang
 void
 net_audit_collect(struct net_audit *a, int flags)
 {
+  int fast = (flags & NETAUDIT_FAST) != 0;
+
   memset(a, 0, sizeof(*a));
   if (flags & NETAUDIT_FLUSH_ARP)
     arp_flush();
 
+  a->ts_us = tcp_now_us();
+
   // thu tu: cac tang giu mbuf truoc, pool sau cung de giam sai lech khi
   // co goi dang di chuyen giua cac tang trong luc chup
-  tcp_audit(a);
-  arp_audit(a);
-  e1000_audit(a);
-  mbuf_audit(a);
+  tcp_audit(a, fast);
+  arp_audit(a, fast);
+  e1000_audit(a, fast);
+  mbuf_audit(a, fast);
 
   a->accounted = a->mbuf_free + a->rx_ring_held + a->tx_inflight +
                  a->arp_pending_mbufs + a->tcp_rtx_mbufs + a->tcp_ooo_mbufs;

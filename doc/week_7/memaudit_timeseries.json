@@ -1,0 +1,1693 @@
+{
+  "overhead": {
+    "download_no_poll_s": 0.731,
+    "download_poll_300ms_s": 0.601,
+    "rx_nombuf": 0,
+    "samples_collected": 20
+  },
+  "final_audit": {
+    "ts_us": 28241167,
+    "ts_ms": 28241,
+    "loss_rate": 0,
+    "mem": {
+      "total": 512,
+      "free": 480,
+      "walk": 480,
+      "min_free": 437,
+      "rx": 32,
+      "tx": 0,
+      "rtx": 0,
+      "ooo": 0,
+      "arp": 0,
+      "accounted": 512,
+      "leaked": 0,
+      "alloc_fail": 0,
+      "double_free": 0
+    },
+    "nic": {
+      "tx_pkts": 6835,
+      "tx_bytes": 9840434,
+      "tx_kbps": 0,
+      "tx_drop_sim": 1136,
+      "tx_drop_delta": 0,
+      "tx_ring_full": 0,
+      "tx_peak": 1,
+      "rx_pkts": 6849,
+      "rx_bytes": 412034,
+      "rx_kbps": 0,
+      "rx_nombuf": 0,
+      "rx_peak": 27
+    },
+    "arp": {
+      "valid": 0,
+      "pending_entries": 0,
+      "pending_mbufs": 0,
+      "resolve": 7969,
+      "miss": 1
+    },
+    "tcp": {
+      "pcb_total": 32,
+      "pcb_free": 31,
+      "listen": 1,
+      "conns": 0,
+      "time_wait": 0,
+      "zombie": 0,
+      "rto_backoff": 13,
+      "rto_backoff_delta": 0
+    }
+  },
+  "samples": [
+    {
+      "ts_us": 14166863,
+      "ts_ms": 14166,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 468,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 1513,
+        "tx_bytes": 2181870,
+        "tx_kbps": 0,
+        "tx_drop_sim": 167,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 1514,
+        "rx_bytes": 91012,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 5
+      },
+      "arp": {
+        "valid": 0,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 1679,
+        "miss": 0
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 3,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 14465351,
+      "ts_ms": 14465,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 468,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 1513,
+        "tx_bytes": 2181870,
+        "tx_kbps": 0,
+        "tx_drop_sim": 167,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 1514,
+        "rx_bytes": 91012,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 5
+      },
+      "arp": {
+        "valid": 0,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 1679,
+        "miss": 0
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 3,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 14766921,
+      "ts_ms": 14766,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 468,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 1513,
+        "tx_bytes": 2181870,
+        "tx_kbps": 0,
+        "tx_drop_sim": 167,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 1514,
+        "rx_bytes": 91012,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 5
+      },
+      "arp": {
+        "valid": 0,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 1679,
+        "miss": 0
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 3,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 15067601,
+      "ts_ms": 15067,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 478,
+        "walk": 478,
+        "min_free": 468,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 510,
+        "leaked": 2,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 1690,
+        "tx_bytes": 2433728,
+        "tx_kbps": 817,
+        "tx_drop_sim": 167,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 1692,
+        "rx_bytes": 101782,
+        "rx_kbps": 34,
+        "rx_nombuf": 0,
+        "rx_peak": 5
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 1855,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 30,
+        "listen": 1,
+        "conns": 1,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 3,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 15368028,
+      "ts_ms": 15368,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 468,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 2203,
+        "tx_bytes": 3179630,
+        "tx_kbps": 2424,
+        "tx_drop_sim": 167,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 2205,
+        "rx_bytes": 132562,
+        "rx_kbps": 100,
+        "rx_nombuf": 0,
+        "rx_peak": 5
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 2368,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 30,
+        "listen": 1,
+        "conns": 1,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 3,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 15669761,
+      "ts_ms": 15669,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 468,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 2268,
+        "tx_bytes": 3271316,
+        "tx_kbps": 296,
+        "tx_drop_sim": 167,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 2270,
+        "rx_bytes": 136462,
+        "rx_kbps": 12,
+        "rx_nombuf": 0,
+        "rx_peak": 5
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 2433,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 3,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 15970919,
+      "ts_ms": 15970,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 468,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 2268,
+        "tx_bytes": 3271316,
+        "tx_kbps": 0,
+        "tx_drop_sim": 167,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 2270,
+        "rx_bytes": 136462,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 5
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 2433,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 3,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 16273196,
+      "ts_ms": 16273,
+      "loss_rate": 10,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 468,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 2268,
+        "tx_bytes": 3271316,
+        "tx_kbps": 0,
+        "tx_drop_sim": 167,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 2270,
+        "rx_bytes": 136462,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 5
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 2433,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 3,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 16577636,
+      "ts_ms": 16577,
+      "loss_rate": 10,
+      "mem": {
+        "total": 512,
+        "free": 479,
+        "walk": 479,
+        "min_free": 468,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 511,
+        "leaked": 1,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 2403,
+        "tx_bytes": 3462122,
+        "tx_kbps": 612,
+        "tx_drop_sim": 188,
+        "tx_drop_delta": 21,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 2406,
+        "rx_bytes": 144708,
+        "rx_kbps": 26,
+        "rx_nombuf": 0,
+        "rx_peak": 5
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 2589,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 30,
+        "listen": 1,
+        "conns": 1,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 4,
+        "rto_backoff_delta": 1
+      }
+    },
+    {
+      "ts_us": 16877764,
+      "ts_ms": 16877,
+      "loss_rate": 10,
+      "mem": {
+        "total": 512,
+        "free": 479,
+        "walk": 479,
+        "min_free": 468,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 511,
+        "leaked": 1,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 2890,
+        "tx_bytes": 4170220,
+        "tx_kbps": 2304,
+        "tx_drop_sim": 248,
+        "tx_drop_delta": 60,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 2893,
+        "rx_bytes": 173928,
+        "rx_kbps": 95,
+        "rx_nombuf": 0,
+        "rx_peak": 6
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 3136,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 30,
+        "listen": 1,
+        "conns": 1,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 4,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 17179406,
+      "ts_ms": 17179,
+      "loss_rate": 10,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 468,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 3022,
+        "tx_bytes": 4360724,
+        "tx_kbps": 616,
+        "tx_drop_sim": 253,
+        "tx_drop_delta": 5,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 3026,
+        "rx_bytes": 181908,
+        "rx_kbps": 25,
+        "rx_nombuf": 0,
+        "rx_peak": 6
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 3273,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 4,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 17480588,
+      "ts_ms": 17480,
+      "loss_rate": 10,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 468,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 3022,
+        "tx_bytes": 4360724,
+        "tx_kbps": 0,
+        "tx_drop_sim": 253,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 3026,
+        "rx_bytes": 181908,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 6
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 3273,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 4,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 17781877,
+      "ts_ms": 17781,
+      "loss_rate": 20,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 468,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 3022,
+        "tx_bytes": 4360724,
+        "tx_kbps": 0,
+        "tx_drop_sim": 253,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 3026,
+        "rx_bytes": 181908,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 6
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 3273,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 4,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 18084914,
+      "ts_ms": 18084,
+      "loss_rate": 20,
+      "mem": {
+        "total": 512,
+        "free": 459,
+        "walk": 459,
+        "min_free": 442,
+        "rx": 32,
+        "tx": 1,
+        "rtx": 18,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 510,
+        "leaked": 2,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 3408,
+        "tx_bytes": 4879984,
+        "tx_kbps": 1673,
+        "tx_drop_sim": 364,
+        "tx_drop_delta": 111,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 3417,
+        "rx_bytes": 206028,
+        "rx_kbps": 77,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 3770,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 26,
+        "listen": 1,
+        "conns": 5,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 8,
+        "rto_backoff_delta": 4
+      }
+    },
+    {
+      "ts_us": 18385282,
+      "ts_ms": 18385,
+      "loss_rate": 20,
+      "mem": {
+        "total": 512,
+        "free": 467,
+        "walk": 467,
+        "min_free": 438,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 8,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 507,
+        "leaked": 5,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 4369,
+        "tx_bytes": 6274478,
+        "tx_kbps": 4533,
+        "tx_drop_sim": 613,
+        "tx_drop_delta": 249,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 4381,
+        "rx_bytes": 263868,
+        "rx_kbps": 188,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 4980,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 27,
+        "listen": 1,
+        "conns": 4,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 8,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 18685722,
+      "ts_ms": 18685,
+      "loss_rate": 20,
+      "mem": {
+        "total": 512,
+        "free": 466,
+        "walk": 466,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 10,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 508,
+        "leaked": 4,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 5228,
+        "tx_bytes": 7523464,
+        "tx_kbps": 4059,
+        "tx_drop_sim": 806,
+        "tx_drop_delta": 193,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 5241,
+        "rx_bytes": 315468,
+        "rx_kbps": 167,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 6032,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 27,
+        "listen": 1,
+        "conns": 4,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 8,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 18986120,
+      "ts_ms": 18986,
+      "loss_rate": 20,
+      "mem": {
+        "total": 512,
+        "free": 471,
+        "walk": 471,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 9,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 6066,
+        "tx_bytes": 8740444,
+        "tx_kbps": 3956,
+        "tx_drop_sim": 1048,
+        "tx_drop_delta": 242,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 6079,
+        "rx_bytes": 365748,
+        "rx_kbps": 163,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 7112,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 27,
+        "listen": 1,
+        "conns": 4,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 8,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 19306551,
+      "ts_ms": 19306,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 6081,
+        "tx_bytes": 8751030,
+        "tx_kbps": 32,
+        "tx_drop_sim": 1051,
+        "tx_drop_delta": 3,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 6094,
+        "rx_bytes": 366648,
+        "rx_kbps": 2,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 7130,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 13,
+        "rto_backoff_delta": 5
+      }
+    },
+    {
+      "ts_us": 19603457,
+      "ts_ms": 19603,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 6081,
+        "tx_bytes": 8751030,
+        "tx_kbps": 0,
+        "tx_drop_sim": 1051,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 6094,
+        "rx_bytes": 366648,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 7130,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 13,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 19905606,
+      "ts_ms": 19905,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 6081,
+        "tx_bytes": 8751030,
+        "tx_kbps": 0,
+        "tx_drop_sim": 1051,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 6094,
+        "rx_bytes": 366648,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 7130,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 13,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 20206838,
+      "ts_ms": 20206,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 6081,
+        "tx_bytes": 8751030,
+        "tx_kbps": 0,
+        "tx_drop_sim": 1051,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 6094,
+        "rx_bytes": 366648,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 7130,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 13,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 20508460,
+      "ts_ms": 20508,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 6081,
+        "tx_bytes": 8751030,
+        "tx_kbps": 0,
+        "tx_drop_sim": 1051,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 6094,
+        "rx_bytes": 366648,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 7130,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 13,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 20809808,
+      "ts_ms": 20809,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 6081,
+        "tx_bytes": 8751030,
+        "tx_kbps": 0,
+        "tx_drop_sim": 1051,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 6094,
+        "rx_bytes": 366648,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 7130,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 13,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 21111328,
+      "ts_ms": 21111,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 6081,
+        "tx_bytes": 8751030,
+        "tx_kbps": 0,
+        "tx_drop_sim": 1051,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 6094,
+        "rx_bytes": 366648,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 7130,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 13,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 21412926,
+      "ts_ms": 21412,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 6081,
+        "tx_bytes": 8751030,
+        "tx_kbps": 0,
+        "tx_drop_sim": 1051,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 6094,
+        "rx_bytes": 366648,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 7130,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 13,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 21714381,
+      "ts_ms": 21714,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 6081,
+        "tx_bytes": 8751030,
+        "tx_kbps": 0,
+        "tx_drop_sim": 1051,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 6094,
+        "rx_bytes": 366648,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 7130,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 13,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 22015668,
+      "ts_ms": 22015,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 6081,
+        "tx_bytes": 8751030,
+        "tx_kbps": 0,
+        "tx_drop_sim": 1051,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 6094,
+        "rx_bytes": 366648,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 7130,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 13,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 22317301,
+      "ts_ms": 22317,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 6081,
+        "tx_bytes": 8751030,
+        "tx_kbps": 0,
+        "tx_drop_sim": 1051,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 6094,
+        "rx_bytes": 366648,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 7130,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 13,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 22619010,
+      "ts_ms": 22619,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 6081,
+        "tx_bytes": 8751030,
+        "tx_kbps": 0,
+        "tx_drop_sim": 1051,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 6094,
+        "rx_bytes": 366648,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 7130,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 13,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 22920616,
+      "ts_ms": 22920,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 6081,
+        "tx_bytes": 8751030,
+        "tx_kbps": 0,
+        "tx_drop_sim": 1051,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 6094,
+        "rx_bytes": 366648,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 7130,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 13,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 23221341,
+      "ts_ms": 23221,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 6081,
+        "tx_bytes": 8751030,
+        "tx_kbps": 0,
+        "tx_drop_sim": 1051,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 6094,
+        "rx_bytes": 366648,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 7130,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 13,
+        "rto_backoff_delta": 0
+      }
+    },
+    {
+      "ts_us": 23523083,
+      "ts_ms": 23523,
+      "loss_rate": 0,
+      "mem": {
+        "total": 512,
+        "free": 480,
+        "walk": 480,
+        "min_free": 437,
+        "rx": 32,
+        "tx": 0,
+        "rtx": 0,
+        "ooo": 0,
+        "arp": 0,
+        "accounted": 512,
+        "leaked": 0,
+        "alloc_fail": 0,
+        "double_free": 0
+      },
+      "nic": {
+        "tx_pkts": 6081,
+        "tx_bytes": 8751030,
+        "tx_kbps": 0,
+        "tx_drop_sim": 1051,
+        "tx_drop_delta": 0,
+        "tx_ring_full": 0,
+        "tx_peak": 1,
+        "rx_pkts": 6094,
+        "rx_bytes": 366648,
+        "rx_kbps": 0,
+        "rx_nombuf": 0,
+        "rx_peak": 27
+      },
+      "arp": {
+        "valid": 1,
+        "pending_entries": 0,
+        "pending_mbufs": 0,
+        "resolve": 7130,
+        "miss": 1
+      },
+      "tcp": {
+        "pcb_total": 32,
+        "pcb_free": 31,
+        "listen": 1,
+        "conns": 0,
+        "time_wait": 0,
+        "zombie": 0,
+        "rto_backoff": 13,
+        "rto_backoff_delta": 0
+      }
+    }
+  ]
+}

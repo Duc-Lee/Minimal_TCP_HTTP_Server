@@ -170,11 +170,20 @@ struct net_audit {
   int  tcp_zombie;
   int  tcp_rtx_mbufs;
   int  tcp_ooo_mbufs;
-  int  accounted;
-  int  leaked;
+  int    accounted;
+  int    leaked;
+  uint64 ts_us;
+  uint64 tx_bytes;
+  uint64 rx_bytes;
+  int    rx_ring_peak;
+  int    tx_inflight_max;
+  uint   arp_resolve_count;
+  uint   arp_miss_count;
+  uint   rto_backoff_count;
 };
 #endif
 #define NETAUDIT_FLUSH_ARP 0x1
+#define NETAUDIT_FAST      0x2
 
 // tuan 7 (TV2): ring buffer su kien cwnd & phan bo 11 trang thai TCP FSM, dong bo kernel/net.h
 #ifndef _STRUCT_TCP_EVENT_

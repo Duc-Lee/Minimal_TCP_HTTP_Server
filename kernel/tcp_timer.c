@@ -60,6 +60,21 @@ tcp_recalc_rto(struct tcp_pcb *pcb)
   pcb->rto = rto;
 }
 
+// tuan 7 (TV1): bo dem rto backoff toan cuc lock-free O(1) phuc vu telemetry
+static volatile uint rto_backoff_total = 0;
+
+void
+tcp_timer_record_backoff(void)
+{
+  __sync_fetch_and_add(&rto_backoff_total, 1);
+}
+
+uint
+tcp_timer_backoff_count(void)
+{
+  return __sync_fetch_and_add(&rto_backoff_total, 0);
+}
+
 // xu ly timer tick moi lan co ngat timer
 void
 tcp_timer_tick(void)

@@ -300,16 +300,30 @@ mbuf_free_count(void)
   return n;
 }
 
-// tuan 6: kiem toan pool mbuf. khong chi tin vao bien dem mbuf_free_count ma
-// doi chieu 3 nguon doc lap:
-//   1. bien dem mbuf_free_count
-//   2. so phan tu thuc te khi duyet free_list (phat hien vong lap / mat node)
-//   3. so mbuf co ref_cnt > 0 khi quet toan bo mang mbufs[]
-// pool nhat quan khi: free_walk == free_count va refcnt_used == NMBUF - free.
+// tuan 6 & 7: kiem toan pool mbuf.
+// - fast == 0: kiem toan day du 3 chieu (mbuf_free_count, duyet free_list,
+//   quet ref_cnt tren toan mang mbufs[512]) de phat hien vong lap / ro ri.
+// - fast != 0 (NETAUDIT_FAST): doc nhanh O(1) giu khoa ngan phuc vu polling
+//   300ms cua Web Dashboard / memaudit -w, khong gay nghen ngat E1000.
 void
-mbuf_audit(struct net_audit *a)
+mbuf_audit(struct net_audit *a, int fast)
 {
   acquire(&mbuf_pool.lock);
+
+  a->mbuf_total = NMBUF;
+  a->mbuf_free = mbuf_pool.mbuf_free_count;
+  a->mbuf_min_free = mbuf_pool.min_free;
+  a->mbuf_alloc_fail = mbuf_pool.alloc_fail;
+  a->mbuf_wait_sleeps = mbuf_pool.wait_sleeps;
+  a->mbuf_double_free = mbuf_pool.double_free;
+
+  if (fast) {
+    a->mbuf_free_walk = a->mbuf_free;
+    a->mbuf_refcnt_used = NMBUF - a->mbuf_free;
+    a->mbuf_bad = 0;
+    release(&mbuf_pool.lock);
+    return;
+  }
 
   int walk = 0, bad = 0;
   for (struct mbuf *m = mbuf_pool.free_list; m; m = m->next) {
@@ -330,15 +344,9 @@ mbuf_audit(struct net_audit *a)
       bad++;
   }
 
-  a->mbuf_total = NMBUF;
-  a->mbuf_free = mbuf_pool.mbuf_free_count;
   a->mbuf_free_walk = walk;
   a->mbuf_refcnt_used = used;
   a->mbuf_bad = bad;
-  a->mbuf_min_free = mbuf_pool.min_free;
-  a->mbuf_alloc_fail = mbuf_pool.alloc_fail;
-  a->mbuf_wait_sleeps = mbuf_pool.wait_sleeps;
-  a->mbuf_double_free = mbuf_pool.double_free;
 
   release(&mbuf_pool.lock);
 }

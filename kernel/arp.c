@@ -25,6 +25,8 @@ struct arp_entry {
 static struct {
   struct spinlock lock;
   struct arp_entry entries[ARP_TABLE_SIZE];
+  uint resolve_count; // tuan 7: tong so lan tra cuu arp (hit + miss)
+  uint miss_count;    // tuan 7: so lan arp cache miss (gui arp request)
 } arp_cache;
 
 extern uint8 local_mac[ETH_ADDR_LEN];
@@ -40,6 +42,8 @@ arp_init(void)
     arp_cache.entries[i].last_seen_tick = 0;
     arp_cache.entries[i].pending_queue = 0;
   }
+  arp_cache.resolve_count = 0;
+  arp_cache.miss_count = 0;
   release(&arp_cache.lock);
 }
 
@@ -84,14 +88,17 @@ arp_age_tick(void)
   release(&arp_cache.lock);
 }
 
-// tuan 6: kiem toan bang arp - dem entry hop le va so mbuf dang treo
-// trong pending_queue (cac goi cho arp reply)
+// tuan 6 & 7: kiem toan bang arp (16 slot = O(1)) va bo dem arp resolve/miss
 void
-arp_audit(struct net_audit *a)
+arp_audit(struct net_audit *a, int fast)
 {
   int valid = 0, pend_entries = 0, pend_mbufs = 0;
+  uint resolves, misses;
 
+  (void)fast;
   acquire(&arp_cache.lock);
+  resolves = arp_cache.resolve_count;
+  misses = arp_cache.miss_count;
   for (int i = 0; i < ARP_TABLE_SIZE; i++) {
     struct arp_entry *e = &arp_cache.entries[i];
     if (e->valid)
@@ -107,6 +114,8 @@ arp_audit(struct net_audit *a)
   a->arp_valid = valid;
   a->arp_pending_entries = pend_entries;
   a->arp_pending_mbufs = pend_mbufs;
+  a->arp_resolve_count = resolves;
+  a->arp_miss_count = misses;
 }
 
 // tuan 6: xoa sach bang arp (giai phong moi goi dang cho, vo hieu moi entry).
@@ -273,6 +282,7 @@ int
 arp_resolve(uint32 ip, uint8 *mac_out, struct mbuf *pending_m)
 {
   acquire(&arp_cache.lock);
+  arp_cache.resolve_count++;
 
   for (int i = 0; i < ARP_TABLE_SIZE; i++) {
     if (arp_cache.entries[i].valid && arp_cache.entries[i].ip == ip) {
@@ -284,7 +294,8 @@ arp_resolve(uint32 ip, uint8 *mac_out, struct mbuf *pending_m)
     }
   }
 
-  // chua co trong cache: treo goi tin vao pending_queue va gui arp request
+  // chua co trong cache: ghi nhan arp miss, treo goi tin vao pending_queue va gui arp request
+  arp_cache.miss_count++;
   if (pending_m) {
     int slot = -1;
     // uu tien slot dang cho reply cua cung ip nay de khong tao entry trung

@@ -174,13 +174,13 @@ void         mbuftrim(struct mbuf *m, unsigned int len);
 void         mbufinit(void);
 int          mbuf_free_count(void);
 
-// kiem toan bo nho mang - tuan 6 (TV1)
+// kiem toan bo nho mang & telemetry - tuan 6, 7 (TV1)
 struct net_audit;
-void         mbuf_audit(struct net_audit *a);
-void         e1000_audit(struct net_audit *a);
-void         arp_audit(struct net_audit *a);
+void         mbuf_audit(struct net_audit *a, int fast);
+void         e1000_audit(struct net_audit *a, int fast);
+void         arp_audit(struct net_audit *a, int fast);
 void         arp_flush(void);
-void         tcp_audit(struct net_audit *a);
+void         tcp_audit(struct net_audit *a, int fast);
 void         net_audit_collect(struct net_audit *a, int flags);
 
 // driver e1000 pci nic (kernel/e1000.c)
@@ -374,12 +374,22 @@ struct net_audit {
   int  tcp_rtx_mbufs;     // mbuf trong retransmit_q
   int  tcp_ooo_mbufs;     // mbuf trong ooo_queue
   // tong hop
-  int  accounted;         // free + rx + tx + arp + rtx + ooo
-  int  leaked;            // mbuf_total - accounted
+  int    accounted;         // free + rx + tx + arp + rtx + ooo
+  int    leaked;            // mbuf_total - accounted
+  // tuan 7 (TV1): telemetry thoi gian thuc L2/L3 & watermark cho Live Dashboard
+  uint64 ts_us;             // moc thoi gian microsecond (hwclock_now_us) luc chup
+  uint64 tx_bytes;          // tong byte da truyen xuong card e1000
+  uint64 rx_bytes;          // tong byte da nhan tu card e1000
+  int    rx_ring_peak;      // so descriptor rx cho xu ly dong thoi lon nhat
+  int    tx_inflight_max;   // dinh so slot tx in-flight cao nhat
+  uint   arp_resolve_count; // tong so lan phan giai arp (hit + miss)
+  uint   arp_miss_count;    // so lan arp cache miss (gui arp request)
+  uint   rto_backoff_count; // tong so lan kich hoat rto backoff (timeout)
 };
 #endif
 
 #define NETAUDIT_FLUSH_ARP 0x1 // xoa sach bang arp truoc khi kiem toan
+#define NETAUDIT_FAST      0x2 // doc nhanh O(1) khong quet mang 512 mbuf (polling 300ms)
 
 // tuan 7 (TV2): ring buffer su kien cwnd & phan bo 11 trang thai TCP FSM
 #ifndef _STRUCT_TCP_EVENT_
@@ -491,6 +501,8 @@ int    tcp_rate_on_ack(struct tcp_pcb *pcb, uint32 acked, uint64 now_us,
 int    tcp_update_min_rtt(struct tcp_pcb *pcb, uint32 rtt_us, uint64 now_us);
 uint32 tcp_get_min_rtt_us(struct tcp_pcb *pcb);
 int    tcp_min_rtt_expired(struct tcp_pcb *pcb, uint64 now_us);
+void   tcp_timer_record_backoff(void);
+uint   tcp_timer_backoff_count(void);
 void   tcp_timer_selftest(void);
 
 // kiem soat tac nghen & event ring buffer (kernel/tcp_cc.c)
