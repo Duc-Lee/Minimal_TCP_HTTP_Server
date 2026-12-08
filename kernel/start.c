@@ -59,7 +59,7 @@ timerinit()
   w_menvcfg(r_menvcfg() | MENVCFG_STCE);
 
   // allow supervisor to use stimecmp and time.
-  // tuan 5: mo them cycle va instret de S-mode doc rdcycle() do chu ky cpu
+  // mo them cycle va instret de S-mode doc rdcycle() do chu ky cpu
   // (sys_sendfile, hieu chuan hwclock) ma khong bi trap illegal instruction.
   w_mcounteren(r_mcounteren() | COUNTEREN_CY | COUNTEREN_TM | COUNTEREN_IR);
 

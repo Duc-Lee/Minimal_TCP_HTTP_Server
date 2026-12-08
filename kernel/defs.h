@@ -1,4 +1,10 @@
 // clang-format off
+#ifndef _DEFS_H_
+#define _DEFS_H_
+
+#include "types.h"
+#include "riscv.h"
+
 struct buf;
 struct context;
 struct file;
@@ -26,7 +32,7 @@ void            consputc(int);
 // exec.c
 int             kexec(char*, char**);
 
-// hwclock.c (tuan 5 - dong ho phan cung do phan giai us)
+// hwclock.c (dong ho phan cung do phan giai us)
 void            hwclock_init(void);
 uint64          hwclock_now_us(void);
 uint64          hwclock_uptime_us(void);
@@ -194,3 +200,5 @@ void            virtio_disk_intr(void);
 
 // number of elements in fixed-size array
 #define NELEM(x) (sizeof(x) / sizeof((x)[0]))
+
+#endif // _DEFS_H_

@@ -1,7 +1,8 @@
 SortIncludes: Never
 ReflowComments: false
 
-BreakAfterReturnType: TopLevelDefinitions
+IndentWidth: 2
+BreakAfterReturnType: None
 BreakBeforeBraces: Custom
 BraceWrapping:
   AfterFunction: true

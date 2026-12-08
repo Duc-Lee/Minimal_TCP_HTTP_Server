@@ -8,8 +8,7 @@
 
 extern uint8 local_mac[ETH_ADDR_LEN];
 
-void
-eth_init(uint8 *mac)
+void eth_init(uint8 *mac)
 {
   for (int i = 0; i < ETH_ADDR_LEN; i++) {
     local_mac[i] = mac[i];
@@ -17,8 +16,7 @@ eth_init(uint8 *mac)
 }
 
 // nhan frame tu e1000 len
-void
-eth_input(struct mbuf *m)
+void eth_input(struct mbuf *m)
 {
   struct eth *ethhdr;
 
@@ -44,8 +42,7 @@ eth_input(struct mbuf *m)
 }
 
 // dong goi ethernet frame va day xuong e1000
-int
-eth_output(struct mbuf *m, uint8 *dst_mac, uint16 eth_type)
+int eth_output(struct mbuf *m, uint8 *dst_mac, uint16 eth_type)
 {
   struct eth *ethhdr;
 

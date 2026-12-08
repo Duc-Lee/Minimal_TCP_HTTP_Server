@@ -176,8 +176,8 @@ UPROGS=\
 	$U/_tcptrace\
 	$U/_memaudit\
 
-fs.img: mkfs/mkfs README $(UPROGS) user/largefile.bin user/index.html
-	mkfs/mkfs fs.img README $(UPROGS) user/largefile.bin user/index.html
+fs.img: mkfs/mkfs README $(UPROGS) user/largefile.bin user/hust.jpg
+	mkfs/mkfs fs.img README $(UPROGS) user/largefile.bin user/hust.jpg
 
 user/largefile.bin:
 	dd if=/dev/urandom of=user/largefile.bin bs=1024 count=1024
@@ -209,8 +209,17 @@ QEMUOPTS += -drive file=fs.img,if=none,format=raw,id=x0
 QEMUOPTS += -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
 QEMUOPTS += -netdev user,id=net0,hostfwd=tcp::20080-:80,hostfwd=tcp::20081-:81 -device e1000,netdev=net0,bus=pcie.0
 
+PCAP_FILE ?= capture.pcap
+
 qemu: check-qemu-version $K/kernel fs.img
 	$(QEMU) $(QEMUOPTS)
+
+qemu-pcap: check-qemu-version $K/kernel fs.img
+	@echo "*** Capturing all network traffic to $(PCAP_FILE) (0 overhead on xv6)" 1>&2
+	$(QEMU) $(QEMUOPTS) -object filter-dump,id=f1,netdev=net0,file=$(PCAP_FILE)
+
+pcap-summary:
+	@./scripts/analyze_pcap.sh "$(PCAP_FILE)"
 
 .gdbinit: .gdbinit.tmpl-riscv
 	sed "s/:1234/:$(GDBPORT)/" < $^ > $@

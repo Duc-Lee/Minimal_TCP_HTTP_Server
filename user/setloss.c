@@ -2,15 +2,13 @@
 #include "kernel/stat.h"
 #include "user/user.h"
 
-static void
-usage(void)
+static void usage(void)
 {
   printf("usage: setloss <rate> | status\n");
 }
 
 // kiem tra chuoi chi gom chu so (khong rong)
-static int
-is_number(char *s)
+static int is_number(char *s)
 {
   if (*s == 0)
     return 0;
@@ -21,8 +19,7 @@ is_number(char *s)
   return 1;
 }
 
-int
-main(int argc, char *argv[])
+int main(int argc, char *argv[])
 {
   if (argc < 2) {
     int cur = get_loss_rate();

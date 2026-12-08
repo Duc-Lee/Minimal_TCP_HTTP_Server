@@ -35,3 +35,8 @@ env/
 __pycache__/
 *.pyc
 *.pyo
+
+# Packet captures & generated demo/plot artifacts
+*.pcap
+*.pcapng
+artifacts/

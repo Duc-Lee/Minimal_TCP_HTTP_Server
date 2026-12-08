@@ -13,8 +13,7 @@
 #include "net.h"
 
 // syscall: int sendfile(int out_sock_fd, int in_file_fd, uint64 offset, int count)
-uint64
-sys_sendfile(void)
+uint64 sys_sendfile(void)
 {
   int out_fd, in_fd, count;
   uint64 offset;

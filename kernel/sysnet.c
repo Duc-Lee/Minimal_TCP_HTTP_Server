@@ -11,8 +11,7 @@
 #include "proc.h"
 #include "net.h"
 
-static int
-sock_fdalloc(struct file *f)
+static int sock_fdalloc(struct file *f)
 {
   int fd;
   struct proc *p = myproc();
@@ -27,8 +26,7 @@ sock_fdalloc(struct file *f)
 }
 
 // tao socket va gan vao file descriptor
-uint64
-sys_socket(void)
+uint64 sys_socket(void)
 {
   int domain, type, protocol;
   struct socket *s;
@@ -62,8 +60,7 @@ sys_socket(void)
 }
 
 // syscall: int bind(int sockfd, uint32 ip, uint16 port)
-uint64
-sys_bind(void)
+uint64 sys_bind(void)
 {
   int fd;
   int ip;
@@ -82,8 +79,7 @@ sys_bind(void)
 }
 
 // syscall: int listen(int sockfd, int backlog)
-uint64
-sys_listen(void)
+uint64 sys_listen(void)
 {
   int fd, backlog;
   struct file *f;
@@ -99,8 +95,7 @@ sys_listen(void)
 }
 
 // syscall: int accept(int sockfd)
-uint64
-sys_accept(void)
+uint64 sys_accept(void)
 {
   int fd;
   struct file *f, *newf;
@@ -133,8 +128,7 @@ sys_accept(void)
 }
 
 // syscall: int connect(int sockfd, uint32 ip, uint16 port)
-uint64
-sys_connect(void)
+uint64 sys_connect(void)
 {
   int fd;
   int ip;
@@ -153,8 +147,7 @@ sys_connect(void)
 }
 
 // syscall: int set_loss_rate(int rate)
-uint64
-sys_set_loss_rate(void)
+uint64 sys_set_loss_rate(void)
 {
   int rate;
   argint(0, &rate);
@@ -162,15 +155,13 @@ sys_set_loss_rate(void)
 }
 
 // syscall: int get_loss_rate(void)
-uint64
-sys_get_loss_rate(void)
+uint64 sys_get_loss_rate(void)
 {
   return e1000_get_loss_rate();
 }
 
 // syscall: int netstat(void *buf, int max_entries)
-uint64
-sys_netstat(void)
+uint64 sys_netstat(void)
 {
   uint64 uaddr;
   int max_entries;
@@ -194,7 +185,7 @@ sys_netstat(void)
   if (max_entries > 32)
     max_entries = 32;
 
-  // tuan 5: tcp_stat da them rtt_us/min_rtt_us/delivery_rate -> 32 entry ~2.3 KB.
+  // tcp_stat gom rtt_us/min_rtt_us/delivery_rate -> 32 entry ~2.3 KB.
   // khong dat tren kernel stack (chi 1 trang, con phai chua ngat e1000 long vao)
   // ma muon 1 trang rieng tu kalloc.
   struct tcp_stat *kstats = (struct tcp_stat *)kalloc();
@@ -213,8 +204,7 @@ sys_netstat(void)
 }
 
 // syscall: int set_cc(int algo) - chuyen doi thuat toan kiem soat tac nghen (0: Reno, 1: BBR)
-uint64
-sys_set_cc(void)
+uint64 sys_set_cc(void)
 {
   int algo;
   argint(0, &algo);
@@ -222,15 +212,13 @@ sys_set_cc(void)
 }
 
 // syscall: int get_cc(void) - lay thuat toan kiem soat tac nghen hien tai
-uint64
-sys_get_cc(void)
+uint64 sys_get_cc(void)
 {
   return tcp_get_cc_algo();
 }
 
 // in bien ban kiem toan ra console kernel (memaudit(0, flags))
-static void
-net_audit_print(struct net_audit *a)
+static void net_audit_print(struct net_audit *a)
 {
   printk("[memaudit] mbuf: total=%d free=%d walk=%d refcnt_used=%d bad=%d "
          "min_free=%d alloc_fail=%d double_free=%d\n",
@@ -257,10 +245,9 @@ net_audit_print(struct net_audit *a)
 }
 
 // syscall: int memaudit(struct net_audit *buf, int flags)
-// tuan 6 (TV1): kiem toan bo nho ngan xep mang. buf == 0 -> in ra console.
+// kiem toan bo nho ngan xep mang. buf == 0 -> in ra console.
 // tra ve so mbuf bi ro ri (leaked), 0 la sach.
-uint64
-sys_memaudit(void)
+uint64 sys_memaudit(void)
 {
   uint64 uaddr;
   int flags;
@@ -279,11 +266,10 @@ sys_memaudit(void)
 }
 
 // syscall: int tcpevents(struct tcp_event *buf, int max_events, struct tcp_fsm_counts *fsm)
-// tuan 7 (TV2): doc ring buffer su kien cwnd & phan bo 11 trang thai TCP FSM.
+// doc ring buffer su kien cwnd & phan bo 11 trang thai TCP FSM.
 // - buf == 0 && fsm == 0 && max_events == -1 -> chay tu kiem thu ring/FSM
 // - buf == 0 && fsm == 0 && max_events == 0  -> dump su kien ra console kernel
-uint64
-sys_tcpevents(void)
+uint64 sys_tcpevents(void)
 {
   uint64 ev_addr, fsm_addr;
   int max_events;

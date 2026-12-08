@@ -6,8 +6,7 @@
 #include "defs.h"
 #include "net.h"
 
-void
-pci_init(void)
+void pci_init(void)
 {
   for (int dev = 0; dev < 32; dev++) {
     volatile uint32 *base = (volatile uint32 *)(0x30000000L + (dev << 15));

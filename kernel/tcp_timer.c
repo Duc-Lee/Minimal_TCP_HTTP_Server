@@ -21,8 +21,7 @@
 
 // tinh rto dong theo thuat toan jacobson/karels (rfc 6298)
 // dung fixed-point: srtt nhan 8, rttvar nhan 4 de tranh dung so thuc
-void
-tcp_update_rto(struct tcp_pcb *pcb, uint32 rtt_msec)
+void tcp_update_rto(struct tcp_pcb *pcb, uint32 rtt_msec)
 {
   if (pcb->srtt == 0) {
     // khoi tao lan dau tien
@@ -47,8 +46,7 @@ tcp_update_rto(struct tcp_pcb *pcb, uint32 rtt_msec)
 }
 
 // tinh lai rto tu srtt/rttvar hien co (khong dung mau rtt moi)
-void
-tcp_recalc_rto(struct tcp_pcb *pcb)
+void tcp_recalc_rto(struct tcp_pcb *pcb)
 {
   uint32 rto = RTO_MIN;
   if (pcb->srtt != 0)
@@ -60,51 +58,45 @@ tcp_recalc_rto(struct tcp_pcb *pcb)
   pcb->rto = rto;
 }
 
-// tuan 7 (TV1): bo dem rto backoff toan cuc lock-free O(1) phuc vu telemetry
+// bo dem rto backoff toan cuc lock-free O(1) phuc vu telemetry
 static volatile uint rto_backoff_total = 0;
 
-void
-tcp_timer_record_backoff(void)
+void tcp_timer_record_backoff(void)
 {
   __sync_fetch_and_add(&rto_backoff_total, 1);
 }
 
-uint
-tcp_timer_backoff_count(void)
+uint tcp_timer_backoff_count(void)
 {
   return __sync_fetch_and_add(&rto_backoff_total, 0);
 }
 
 // xu ly timer tick moi lan co ngat timer
-void
-tcp_timer_tick(void)
+void tcp_timer_tick(void)
 {
   tcp_timer_process();
 }
 
 // ---------------------------------------------------------------------------
-// tuan 5 (TV1): dong ho do phan giai micro giay ho tro Google BBR
+// dong ho do phan giai micro giay ho tro Google BBR
 //
-// BBR (TV2, kernel/tcp_cc.c) can 2 dai luong do tu mang that:
+// BBR (kernel/tcp_cc.c) can 2 dai luong do tu mang that:
 //   - min_rtt : rtt nho nhat trong 10 giay gan nhat (do tre lan truyen)
 //   - delivery rate: toc do byte duoc ack (de uoc luong max_bw)
-// truoc tuan 5 rtt chi do bang ticks (100 ms/tick) nen moi mau deu >= 100 ms,
-// vo nghia voi mang qemu co rtt ~1 ms. cac ham duoi day dung csr "time"
-// (10 MHz, do phan giai 0.1 us) qua hwclock_now_us().
+// do rtt bang ticks (100 ms/tick) qua tho cho mang qemu co rtt ~1 ms,
+// cac ham duoi day dung csr "time" (10 MHz, do phan giai 0.1 us) qua hwclock_now_us().
 //
 // quy uoc khoa: moi ham nhan pcb deu phai duoc goi khi dang giu pcb->lock.
 // ---------------------------------------------------------------------------
 
 // thoi gian hien tai (us) dung chung cho tang tcp
-uint64
-tcp_now_us(void)
+uint64 tcp_now_us(void)
 {
   return hwclock_now_us();
 }
 
 // reset trang thai do thoi gian khi cap phat pcb moi
-void
-tcp_rate_init(struct tcp_pcb *pcb)
+void tcp_rate_init(struct tcp_pcb *pcb)
 {
   pcb->latest_rtt_us = 0;
   pcb->min_rtt_us = 0;
@@ -121,8 +113,8 @@ tcp_rate_init(struct tcp_pcb *pcb)
 
 // danh dau thoi diem gui lan dau cho segment (ban clone nam trong
 // retransmit_q). goi TRUOC khi noi seg vao retransmit_q.
-static void
-tcp_rate_on_send_at(struct tcp_pcb *pcb, struct mbuf *seg, uint64 now)
+static void tcp_rate_on_send_at(struct tcp_pcb *pcb, struct mbuf *seg,
+                                uint64 now)
 {
   // khong con du lieu dang bay: bat dau khoang do moi, tranh tinh ca thoi
   // gian ung dung ngoi yen vao mau delivery rate
@@ -137,15 +129,13 @@ tcp_rate_on_send_at(struct tcp_pcb *pcb, struct mbuf *seg, uint64 now)
   seg->tx_first_sent_us = pcb->first_sent_us;
 }
 
-void
-tcp_rate_on_send(struct tcp_pcb *pcb, struct mbuf *seg)
+void tcp_rate_on_send(struct tcp_pcb *pcb, struct mbuf *seg)
 {
   tcp_rate_on_send_at(pcb, seg, tcp_now_us());
 }
 
 // chup lai thong tin do cua segment truoc khi no bi giai phong khoi queue
-void
-tcp_rate_snapshot(struct mbuf *seg, struct tcp_rate_sample *rs)
+void tcp_rate_snapshot(struct mbuf *seg, struct tcp_rate_sample *rs)
 {
   rs->send_us = seg->send_us;
   rs->prior_delivered = seg->tx_delivered;
@@ -154,8 +144,7 @@ tcp_rate_snapshot(struct mbuf *seg, struct tcp_rate_sample *rs)
 }
 
 // min_rtt da qua 10 giay chua duoc lam moi?
-int
-tcp_min_rtt_expired(struct tcp_pcb *pcb, uint64 now_us)
+int tcp_min_rtt_expired(struct tcp_pcb *pcb, uint64 now_us)
 {
   return pcb->min_rtt_us != 0 &&
          now_us - pcb->min_rtt_stamp_us > TCP_MIN_RTT_WIN_US;
@@ -163,8 +152,7 @@ tcp_min_rtt_expired(struct tcp_pcb *pcb, uint64 now_us)
 
 // cap nhat bo loc min rtt cua so truot 10 giay.
 // tra ve 1 neu min_rtt cu da het han (BBR dung de vao pha PROBE_RTT).
-int
-tcp_update_min_rtt(struct tcp_pcb *pcb, uint32 rtt_us, uint64 now_us)
+int tcp_update_min_rtt(struct tcp_pcb *pcb, uint32 rtt_us, uint64 now_us)
 {
   int expired = tcp_min_rtt_expired(pcb, now_us);
 
@@ -178,8 +166,7 @@ tcp_update_min_rtt(struct tcp_pcb *pcb, uint32 rtt_us, uint64 now_us)
 }
 
 // min rtt hien tai (us), 0 neu chua co mau nao
-uint32
-tcp_get_min_rtt_us(struct tcp_pcb *pcb)
+uint32 tcp_get_min_rtt_us(struct tcp_pcb *pcb)
 {
   return pcb->min_rtt_us;
 }
@@ -189,9 +176,8 @@ tcp_get_min_rtt_us(struct tcp_pcb *pcb)
 // vd moi segment duoc ack deu la ban truyen lai -> quy tac karn).
 // cap nhat latest_rtt_us, min_rtt_us, delivered va delivery_rate.
 // tra ve 1 neu co mau rtt moi.
-int
-tcp_rate_on_ack(struct tcp_pcb *pcb, uint32 acked, uint64 now_us,
-                struct tcp_rate_sample *rs)
+int tcp_rate_on_ack(struct tcp_pcb *pcb, uint32 acked, uint64 now_us,
+                    struct tcp_rate_sample *rs)
 {
   pcb->delivered += acked;
   pcb->delivered_us = now_us;
@@ -232,8 +218,7 @@ tcp_rate_on_ack(struct tcp_pcb *pcb, uint32 acked, uint64 now_us,
 }
 
 // kiem tra tu dong bo loc min_rtt 10 giay va bo uoc luong delivery_rate luc boot
-void
-tcp_timer_selftest(void)
+void tcp_timer_selftest(void)
 {
   struct tcp_pcb pcb;
   struct mbuf seg;

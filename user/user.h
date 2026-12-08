@@ -25,11 +25,11 @@ struct tcp_stat {
   uint32 rcv_wnd;
   uint32 dupack_cnt;
   int    backoff;
-  // tuan 5: thong so thoi gian do phan giai us
+  // thong so thoi gian do phan giai us
   uint32 rtt_us;         // mau rtt gan nhat (us)
   uint32 min_rtt_us;     // min rtt cua so truot 10s (us)
   uint32 delivery_rate;  // bytes/s
-  // tuan 5: thong so BBR & Congestion Control (TV2)
+  // thong so BBR & Congestion Control
   int    cc_algo;        // 0: Reno, 1: BBR
   int    bbr_state;      // 0: STARTUP, 1: DRAIN, 2: PROBE_BW, 3: PROBE_RTT
   uint32 max_bw;         // BBR max bandwidth (bytes/s)
@@ -61,7 +61,7 @@ struct tcp_stat {
 #define TCP_EV_BBR_PROBE_BW  9
 #define TCP_EV_BBR_PROBE_RTT 10
 
-// tuan 5: doc truc tiep bo dem phan cung risc-v tu user-mode
+// doc truc tiep bo dem phan cung risc-v tu user-mode
 // (kernel da bat scounteren CY|TM|IR trong trapinithart)
 // guard dung chung voi kernel/riscv.h (ulib.c, usertests.c include ca hai)
 #ifndef _HW_COUNTERS_COMMON_
@@ -138,7 +138,7 @@ int memaudit(void *buf, int flags);
 uint64 cpucycles(void);
 int tcpevents(void *events_buf, int max_events, void *fsm_out);
 
-// tuan 6 (TV1): bien ban kiem toan bo nho mang, dong bo voi kernel/net.h
+// bien ban kiem toan bo nho mang, dong bo voi kernel/net.h
 #ifndef _STRUCT_NET_AUDIT_
 #define _STRUCT_NET_AUDIT_
 struct net_audit {
@@ -185,7 +185,7 @@ struct net_audit {
 #define NETAUDIT_FLUSH_ARP 0x1
 #define NETAUDIT_FAST      0x2
 
-// tuan 7 (TV2): ring buffer su kien cwnd & phan bo 11 trang thai TCP FSM, dong bo kernel/net.h
+// ring buffer su kien cwnd & phan bo 11 trang thai TCP FSM, dong bo kernel/net.h
 #ifndef _STRUCT_TCP_EVENT_
 #define _STRUCT_TCP_EVENT_
 struct tcp_event {

@@ -17,15 +17,13 @@ static struct {
   struct tcp_pcb *listen_list; // danh sach pcb dang listen
 } tcp_mgr;
 
-static inline uint32
-tcp_hash_fn(uint32 local_ip, uint16 local_port, uint32 remote_ip,
-            uint16 remote_port)
+static inline uint32 tcp_hash_fn(uint32 local_ip, uint16 local_port,
+                                 uint32 remote_ip, uint16 remote_port)
 {
   return (local_ip ^ remote_ip ^ local_port ^ remote_port) % TCP_HASH_SIZE;
 }
 
-void
-tcp_init(void)
+void tcp_init(void)
 {
   initlock(&tcp_mgr.lock, "tcp_mgr");
   acquire(&tcp_mgr.lock);
@@ -47,8 +45,7 @@ tcp_init(void)
 }
 
 // go pcb khoi hash_table va listen_list (phai giu tcp_mgr.lock)
-static void
-tcp_pcb_detach_locked(struct tcp_pcb *pcb)
+static void tcp_pcb_detach_locked(struct tcp_pcb *pcb)
 {
   uint32 h = tcp_hash_fn(pcb->local_ip, pcb->local_port, pcb->remote_ip,
                          pcb->remote_port);
@@ -72,8 +69,7 @@ tcp_pcb_detach_locked(struct tcp_pcb *pcb)
 }
 
 // tai su dung PCB TIME_WAIT lau nhat khi free_list can kiet duoi tai ket noi don dap
-static void
-tcp_pcb_recycle_timewait_locked(void)
+static void tcp_pcb_recycle_timewait_locked(void)
 {
   struct tcp_pcb *tw = 0;
   for (int i = 0; i < TCP_PCB_POOL_SIZE; i++) {
@@ -100,8 +96,7 @@ tcp_pcb_recycle_timewait_locked(void)
 }
 
 // cap phat pcb moi
-struct tcp_pcb *
-tcp_pcb_alloc(void)
+struct tcp_pcb *tcp_pcb_alloc(void)
 {
   struct tcp_pcb *pcb = 0;
 
@@ -133,7 +128,7 @@ tcp_pcb_alloc(void)
     pcb->wscale_ok = 0;
     pcb->syn_next = 0;
     tcp_cc_init(pcb);
-    tcp_rate_init(pcb); // tuan 5: reset min_rtt / delivered / delivery_rate
+    tcp_rate_init(pcb); // reset min_rtt / delivered / delivery_rate
     pcb->sock = 0;
     pcb->local_ip = 0;
     pcb->local_port = 0;
@@ -146,8 +141,7 @@ tcp_pcb_alloc(void)
 }
 
 // them pcb vao hash table khi da co du 4-tuple
-void
-tcp_pcb_insert(struct tcp_pcb *pcb)
+void tcp_pcb_insert(struct tcp_pcb *pcb)
 {
   uint32 h = tcp_hash_fn(pcb->local_ip, pcb->local_port, pcb->remote_ip,
                          pcb->remote_port);
@@ -158,8 +152,7 @@ tcp_pcb_insert(struct tcp_pcb *pcb)
 }
 
 // them vao listen list
-void
-tcp_pcb_set_listen(struct tcp_pcb *pcb)
+void tcp_pcb_set_listen(struct tcp_pcb *pcb)
 {
   acquire(&tcp_mgr.lock);
   pcb->next = tcp_mgr.listen_list;
@@ -168,8 +161,7 @@ tcp_pcb_set_listen(struct tcp_pcb *pcb)
 }
 
 // giai phong tcp_pcb
-void
-tcp_pcb_free(struct tcp_pcb *pcb)
+void tcp_pcb_free(struct tcp_pcb *pcb)
 {
   if (!pcb)
     return;
@@ -231,8 +223,8 @@ tcp_pcb_free(struct tcp_pcb *pcb)
 }
 
 // tim pcb theo 4-tuple hoac listen port
-struct tcp_pcb *
-tcp_lookup(uint32 src_ip, uint16 src_port, uint32 dst_ip, uint16 dst_port)
+struct tcp_pcb *tcp_lookup(uint32 src_ip, uint16 src_port, uint32 dst_ip,
+                           uint16 dst_port)
 {
   struct tcp_pcb *pcb;
 
@@ -260,8 +252,7 @@ tcp_lookup(uint32 src_ip, uint16 src_port, uint32 dst_ip, uint16 dst_port)
 }
 
 // xu ly retransmission va time_wait dinh ky
-void
-tcp_timer_process(void)
+void tcp_timer_process(void)
 {
   for (int i = 0; i < TCP_PCB_POOL_SIZE; i++) {
     struct tcp_pcb *pcb = &tcp_mgr.pcbs[i];
@@ -345,7 +336,7 @@ tcp_timer_process(void)
           sock_push_eof((struct socket *)pcb->sock);
           release(&pcb->lock);
         } else {
-          // tuan 6 (TV1): pcb mo coi (socket da dong, vd. FIN_WAIT_1/LAST_ACK
+          // pcb mo coi (socket da dong, vd. FIN_WAIT_1/LAST_ACK
           // mat lien tiep FIN) -> thu hoi luon, tranh pcb zombie
           release(&pcb->lock);
           tcp_pcb_free(pcb);
@@ -373,12 +364,12 @@ tcp_timer_process(void)
   }
 }
 
-// tuan 6 (TV1): kiem toan tang tcp cho bien ban zero-leak.
+// kiem toan tang tcp cho bien ban zero-leak.
 // dem mbuf con nam trong retransmit_q / ooo_queue cua moi pcb va phat hien
 // pcb "zombie": state CLOSED, khong con socket nao tro toi (sock == 0) nhung
 // lai khong nam trong free_list -> khong bao gio duoc thu hoi.
-static void
-tcp_scan_pool(struct net_audit *a, struct tcp_fsm_counts *fsm, int fast)
+static void tcp_scan_pool(struct net_audit *a, struct tcp_fsm_counts *fsm,
+                          int fast)
 {
   char in_free[TCP_PCB_POOL_SIZE];
   int nfree = 0, listen = 0, conns = 0, tw = 0, zombie = 0;
@@ -460,14 +451,12 @@ tcp_scan_pool(struct net_audit *a, struct tcp_fsm_counts *fsm, int fast)
   }
 }
 
-void
-tcp_audit(struct net_audit *a, int fast)
+void tcp_audit(struct net_audit *a, int fast)
 {
   tcp_scan_pool(a, 0, fast);
 }
 
-int
-tcp_get_fsm_counts(struct tcp_fsm_counts *fsm)
+int tcp_get_fsm_counts(struct tcp_fsm_counts *fsm)
 {
   if (!fsm)
     return -1;
@@ -476,8 +465,7 @@ tcp_get_fsm_counts(struct tcp_fsm_counts *fsm)
 }
 
 // tong hop bien ban kiem toan & telemetry toan bo ngan xep mang
-void
-net_audit_collect(struct net_audit *a, int flags)
+void net_audit_collect(struct net_audit *a, int flags)
 {
   int fast = (flags & NETAUDIT_FAST) != 0;
 
@@ -500,8 +488,7 @@ net_audit_collect(struct net_audit *a, int flags)
 }
 
 // lay thong ke cac ket noi tcp dang hoat dong vao buffer
-int
-tcp_get_stats(struct tcp_stat *stats, int max_entries)
+int tcp_get_stats(struct tcp_stat *stats, int max_entries)
 {
   if (!stats || max_entries <= 0)
     return 0;
@@ -546,8 +533,7 @@ tcp_get_stats(struct tcp_stat *stats, int max_entries)
 }
 
 // in danh sach va trang thai cac ket noi tcp ra console kernel
-void
-tcp_dump_stats(void)
+void tcp_dump_stats(void)
 {
   static const char *st_names[] = {
     "CLOSED", "LISTEN", "SYN_SENT", "SYN_RCVD",
@@ -585,8 +571,7 @@ tcp_dump_stats(void)
 }
 
 // cap nhat thuat toan kiem soat tac nghen cho tat ca cac ket noi dang hoat dong
-void
-tcp_pcb_update_cc(int algo)
+void tcp_pcb_update_cc(int algo)
 {
   acquire(&tcp_mgr.lock);
   for (int i = 0; i < TCP_PCB_POOL_SIZE; i++) {

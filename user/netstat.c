@@ -18,8 +18,7 @@ static const char *state_names[] = {
 };
 
 // in chuoi va dem them khoang trang cho du do rong width
-static void
-print_pad(const char *s, int width)
+static void print_pad(const char *s, int width)
 {
   int len = strlen(s);
   printf("%s", s);
@@ -28,8 +27,7 @@ print_pad(const char *s, int width)
 }
 
 // chuyen so nguyen thanh chuoi thap phan
-static void
-itoa(int n, char *buf)
+static void itoa(int n, char *buf)
 {
   char tmp[16];
   int i = 0, j = 0;
@@ -54,8 +52,7 @@ itoa(int n, char *buf)
   buf[j] = '\0';
 }
 
-static int
-u64_to_str(uint64 n, char *buf)
+static int u64_to_str(uint64 n, char *buf)
 {
   char tmp[24];
   int i = 0, j = 0;
@@ -74,8 +71,7 @@ u64_to_str(uint64 n, char *buf)
   return j;
 }
 
-static void
-print_u64_pad(uint64 n, int width)
+static void print_u64_pad(uint64 n, int width)
 {
   char buf[24];
   u64_to_str(n, buf);
@@ -88,8 +84,7 @@ struct out_buf {
   int len;
 };
 
-static void
-ob_flush(struct out_buf *ob)
+static void ob_flush(struct out_buf *ob)
 {
   if (ob->len > 0) {
     write(1, ob->data, ob->len);
@@ -97,8 +92,7 @@ ob_flush(struct out_buf *ob)
   }
 }
 
-static void
-ob_puts(struct out_buf *ob, const char *s)
+static void ob_puts(struct out_buf *ob, const char *s)
 {
   while (*s) {
     if (ob->len >= OB_CAP)
@@ -107,8 +101,7 @@ ob_puts(struct out_buf *ob, const char *s)
   }
 }
 
-static void
-ob_put_u64(struct out_buf *ob, uint64 n)
+static void ob_put_u64(struct out_buf *ob, uint64 n)
 {
   char buf[24];
   u64_to_str(n, buf);
@@ -116,8 +109,7 @@ ob_put_u64(struct out_buf *ob, uint64 n)
 }
 
 // format dia chi ip:port thanh chuoi
-static void
-format_endpoint(char *buf, uint32 ip, uint16 port)
+static void format_endpoint(char *buf, uint32 ip, uint16 port)
 {
   char pbuf[16];
   itoa(port, pbuf);
@@ -160,8 +152,7 @@ format_endpoint(char *buf, uint32 ip, uint16 port)
   buf[idx] = '\0';
 }
 
-static const char *
-ev_name(uint8 code)
+static const char *ev_name(uint8 code)
 {
   static const char *names[] = {
     "INIT", "SLOW_START", "CONG_AVOID", "FAST_RETX",
@@ -173,8 +164,7 @@ ev_name(uint8 code)
   return "UNKNOWN";
 }
 
-static const char *
-cc_name(uint8 algo)
+static const char *cc_name(uint8 algo)
 {
   if (algo == CC_BBR)
     return "BBR";
@@ -183,8 +173,7 @@ cc_name(uint8 algo)
   return "RENO";
 }
 
-static const char *
-phase_name(uint8 algo, uint8 ph)
+static const char *phase_name(uint8 algo, uint8 ph)
 {
   static const char *names[] = { "STARTUP", "DRAIN", "PROBE_BW", "PROBE_RTT" };
   if (algo != CC_BBR)
@@ -195,8 +184,7 @@ phase_name(uint8 algo, uint8 ph)
 }
 
 // Doc va hien thi su kien cwnd ring buffer & phan bo 11 trang thai FSM
-static void
-print_events_report(int cap, int as_json)
+static void print_events_report(int cap, int as_json)
 {
   if (cap <= 0)
     cap = 128;
@@ -302,8 +290,7 @@ print_events_report(int cap, int as_json)
   free(evs);
 }
 
-int
-main(int argc, char *argv[])
+int main(int argc, char *argv[])
 {
   // co -d de yeu cau kernel dump truc tiep ra console
   if (argc > 1 && strcmp(argv[1], "-d") == 0) {
@@ -316,13 +303,13 @@ main(int argc, char *argv[])
     printf("netstat -t: %s\n", rc == 0 ? "PASS" : "FAIL");
     exit(rc == 0 ? 0 : 1);
   }
-  // co -E (tuan 7 TV2): chay tu kiem thu ring buffer su kien & FSM trong kernel
+  // co -E: chay tu kiem thu ring buffer su kien & FSM trong kernel
   if (argc > 1 && strcmp(argv[1], "-E") == 0) {
     int rc = tcpevents(0, -1, 0);
     printf("netstat -E: %s\n", rc == 0 ? "PASS" : "FAIL");
     exit(rc == 0 ? 0 : 1);
   }
-  // co -e (tuan 7 TV2): doc chuoi su kien cwnd & thong ke 11 trang thai FSM
+  // co -e: doc chuoi su kien cwnd & thong ke 11 trang thai FSM
   if (argc > 1 && strcmp(argv[1], "-e") == 0) {
     int cap = 128;
     int as_json = 0;

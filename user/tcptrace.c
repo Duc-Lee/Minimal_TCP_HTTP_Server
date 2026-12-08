@@ -31,6 +31,21 @@ static const char *ev_tags[] = {
   "RECOV_EXIT", "TIMEOUT", "STARTUP", "DRAIN", "PROBE_BW", "PROBE_RTT"
 };
 
+static const char *ev_json_names[] = {
+  "INIT", "SLOW_START", "CONG_AVOID", "FAST_RETX", "PARTIAL_ACK",
+  "RECOVERY_EXIT", "TIMEOUT", "BBR_STARTUP", "BBR_DRAIN",
+  "BBR_PROBE_BW", "BBR_PROBE_RTT"
+};
+
+static const char *cc_name_str(int algo)
+{
+  if (algo == CC_BBR)
+    return "BBR";
+  if (algo == CC_BASIC)
+    return "BASIC";
+  return "RENO";
+}
+
 static const char *spark_glyphs[] = {
   "\xe2\x96\x81", "\xe2\x96\x82", "\xe2\x96\x83", "\xe2\x96\x84",
   "\xe2\x96\x85", "\xe2\x96\x86", "\xe2\x96\x87", "\xe2\x96\x88"
@@ -38,15 +53,14 @@ static const char *spark_glyphs[] = {
 
 // dat buffer lon o BSS tranh tran stack 4KB cua xv6
 static struct tcp_stat       st_buf[MAX_ENTRIES];
-static struct tcp_event      ev_buf[SPARK_SAMPLES];
+static struct tcp_event      ev_buf[TCP_EVENT_RING_SIZE];
 static struct net_audit      audit_buf;
 static struct tcp_fsm_counts fsm_buf;
 static char                  out_buf[OUT_CAP];
 static int                   out_len = 0;
 static int                   plain_mode = 0;
 
-static void
-ob_flush(void)
+static void ob_flush(void)
 {
   if (out_len > 0) {
     write(1, out_buf, out_len);
@@ -54,30 +68,42 @@ ob_flush(void)
   }
 }
 
-static void
-ob_putc(char c)
+static void ob_putc(char c)
 {
   if (out_len >= OUT_CAP)
     ob_flush();
   out_buf[out_len++] = c;
 }
 
-static void
-ob_puts(const char *s)
+static void ob_puts(const char *s)
 {
   while (*s)
     ob_putc(*s++);
 }
 
-static void
-ob_color(const char *ansi)
+static void ob_color(const char *ansi)
 {
   if (!plain_mode && ansi)
     ob_puts(ansi);
 }
 
-static void
-ob_u32(uint32 v)
+static void ob_u64(uint64 v)
+{
+  char tmp[24];
+  int i = 0;
+  if (v == 0) {
+    ob_putc('0');
+    return;
+  }
+  while (v > 0 && i < 23) {
+    tmp[i++] = '0' + (char)(v % 10);
+    v /= 10;
+  }
+  while (i > 0)
+    ob_putc(tmp[--i]);
+}
+
+static void ob_u32(uint32 v)
 {
   char tmp[16];
   int i = 0;
@@ -93,8 +119,7 @@ ob_u32(uint32 v)
     ob_putc(tmp[--i]);
 }
 
-static void
-ob_i32(int v)
+static void ob_i32(int v)
 {
   if (v < 0) {
     ob_putc('-');
@@ -104,8 +129,7 @@ ob_i32(int v)
   }
 }
 
-static void
-ob_ip(uint32 ip)
+static void ob_ip(uint32 ip)
 {
   ob_u32((ip >> 24) & 0xff);
   ob_putc('.');
@@ -116,8 +140,7 @@ ob_ip(uint32 ip)
   ob_u32(ip & 0xff);
 }
 
-static const char *
-state_color(int st)
+static const char *state_color(int st)
 {
   if (st == 4) // ESTABLISHED
     return C_GREEN;
@@ -128,8 +151,7 @@ state_color(int st)
   return C_GRAY;
 }
 
-static const char *
-bbr_color(int phase)
+static const char *bbr_color(int phase)
 {
   if (phase == BBR_STARTUP)
     return C_GREEN;
@@ -140,8 +162,7 @@ bbr_color(int phase)
   return C_RESET;
 }
 
-static const char *
-ev_color(int ev)
+static const char *ev_color(int ev)
 {
   if (ev == TCP_EV_FAST_RETX || ev == TCP_EV_TIMEOUT)
     return C_RED;
@@ -154,8 +175,8 @@ ev_color(int ev)
   return C_RESET;
 }
 
-static void
-draw_bar(const char *name, uint32 val, uint32 max_val, int width, const char *unit, const char *color)
+static void draw_bar(const char *name, uint32 val, uint32 max_val, int width,
+                     const char *unit, const char *color)
 {
   ob_puts(name);
   ob_puts(" [");
@@ -181,8 +202,7 @@ draw_bar(const char *name, uint32 val, uint32 max_val, int width, const char *un
   ob_putc('\n');
 }
 
-static void
-draw_sparkline(int nev)
+static void draw_sparkline(int nev)
 {
   ob_puts("cwnd spark (");
   ob_i32(nev);
@@ -237,17 +257,88 @@ draw_sparkline(int nev)
   ob_puts("]\n");
 }
 
-int
-main(int argc, char *argv[])
+static void render_json(int max_ev)
+{
+  if (max_ev <= 0 || max_ev > TCP_EVENT_RING_SIZE)
+    max_ev = TCP_EVENT_RING_SIZE;
+
+  int nev = tcpevents(ev_buf, max_ev, &fsm_buf);
+  if (nev < 0)
+    nev = 0;
+
+  int cc_algo = get_cc();
+  int loss = get_loss_rate();
+
+  ob_puts("{\"cc_name\":\"");
+  ob_puts(cc_name_str(cc_algo));
+  ob_puts("\",\"loss_rate\":");
+  ob_i32(loss);
+  ob_puts(",\"total_events\":");
+  ob_u32(fsm_buf.total_events);
+  ob_puts(",\"fsm\":{\"active\":");
+  ob_u32(fsm_buf.total_active);
+  ob_puts(",\"pcb_free\":");
+  ob_u32(fsm_buf.pcb_free);
+  ob_puts(",\"zombie\":");
+  ob_u32(fsm_buf.zombie);
+  ob_puts("},\"events\":[");
+
+  for (int i = 0; i < nev; i++) {
+    struct tcp_event *e = &ev_buf[i];
+    const char *ev_name = (e->event_type <= TCP_EV_BBR_PROBE_RTT)
+                            ? ev_json_names[e->event_type] : "UNKNOWN";
+    const char *phase = (e->cc_algo == CC_BBR && e->bbr_state <= BBR_PROBE_RTT)
+                          ? bbr_phases[e->bbr_state] : "NONE";
+    if (i > 0)
+      ob_putc(',');
+    ob_puts("{\"seq\":");
+    ob_u32(e->seq);
+    ob_puts(",\"t_us\":");
+    ob_u64(e->tick_us);
+    ob_puts(",\"cc\":\"");
+    ob_puts(cc_name_str(e->cc_algo));
+    ob_puts("\",\"cwnd\":");
+    ob_u32(e->cwnd);
+    ob_puts(",\"ssthresh\":");
+    ob_u32(e->ssthresh);
+    ob_puts(",\"rtt_us\":");
+    ob_u32(e->rtt_us);
+    ob_puts(",\"min_rtt_us\":");
+    ob_u32(e->min_rtt_us);
+    ob_puts(",\"kbps\":");
+    ob_u32(e->delivery_kbps);
+    ob_puts(",\"phase\":\"");
+    ob_puts(phase);
+    ob_puts("\",\"ev\":\"");
+    ob_puts(ev_name);
+    ob_puts("\"}");
+  }
+
+  ob_puts("]}\n");
+  ob_flush();
+}
+
+int main(int argc, char *argv[])
 {
   int max_frames = 20; // mac dinh 20 khung (10 giay), 0 = chay vo han
+  int json_mode = 0;
+  int json_limit = TCP_EVENT_RING_SIZE;
 
   for (int a = 1; a < argc; a++) {
     if (strcmp(argv[a], "-p") == 0) {
       plain_mode = 1;
+    } else if (strcmp(argv[a], "--json") == 0 || strcmp(argv[a], "-j") == 0) {
+      json_mode = 1;
+    } else if (strcmp(argv[a], "-n") == 0 && a + 1 < argc) {
+      json_limit = atoi(argv[++a]);
     } else {
       max_frames = atoi(argv[a]);
     }
+  }
+
+  if (json_mode) {
+    render_json(json_limit);
+    exit(0);
   }
 
   int frame = 0;

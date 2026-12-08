@@ -1,4 +1,4 @@
-// cong cu kiem toan bo nho & giam sat telemetry ngan xep mang (tuan 6 & 7 - TV1)
+// cong cu kiem toan bo nho & giam sat telemetry ngan xep mang
 //
 // chung minh "zero memory leak": moi mbuf trong pool phai nam o dung mot noi:
 //   free_list | rx ring e1000 | tx ring e1000 | arp pending_queue |
@@ -12,7 +12,7 @@
 //   memaudit -k              nho kernel in bien ban ra console (printk)
 //   memaudit -j              xuat 1 dong JSON gon (L2/L3/mbuf/TCP telemetry)
 //   memaudit -w <giay>       cho toi da <giay> de ngan xep ve trang thai nghi
-//                            roi chot bien ban (tuong thich kiem thu tuan 6)
+//                            roi chot bien ban kiem toan
 //   memaudit -q <giay>       tuong duong -w <giay> (cho trang thai nghi)
 //   memaudit -w              che do giam sat truc quan lien tuc (thanh mau ANSI
 //                            512 mbuf, polling 300ms bang NETAUDIT_FAST)
@@ -26,8 +26,8 @@
 #include "kernel/types.h"
 #include "user/user.h"
 
-#define WAIT_POLL_TICKS   5  // 0.5s trong che do cho nghi (tuan 6)
-#define WATCH_DEF_TICKS   3  // 300ms chu ky polling mac dinh (tuan 7)
+#define WAIT_POLL_TICKS   5  // 0.5s trong che do cho nghi
+#define WATCH_DEF_TICKS   3  // 300ms chu ky polling mac dinh
 #define WATCH_DEF_FRAMES  30 // ~9s mac dinh de khong treo trong script
 #define BAR_WIDTH         32
 #define OB_CAP            2048
@@ -51,8 +51,7 @@ static struct {
   int  len;
 } ob;
 
-static void
-ob_flush(void)
+static void ob_flush(void)
 {
   if (ob.len > 0) {
     write(1, ob.data, ob.len);
@@ -60,16 +59,14 @@ ob_flush(void)
   }
 }
 
-static void
-ob_putc(char c)
+static void ob_putc(char c)
 {
   if (ob.len >= OB_CAP)
     ob_flush();
   ob.data[ob.len++] = c;
 }
 
-static void
-ob_puts(const char *s)
+static void ob_puts(const char *s)
 {
   while (*s) {
     if (ob.len >= OB_CAP)
@@ -78,8 +75,7 @@ ob_puts(const char *s)
   }
 }
 
-static void
-ob_put_u64(uint64 n)
+static void ob_put_u64(uint64 n)
 {
   char buf[24];
   int i = 0;
@@ -96,8 +92,7 @@ ob_put_u64(uint64 n)
     ob_putc(buf[--i]);
 }
 
-static void
-ob_put_i64(long n)
+static void ob_put_i64(long n)
 {
   if (n < 0) {
     ob_putc('-');
@@ -107,8 +102,7 @@ ob_put_i64(long n)
   }
 }
 
-static void
-ob_put_int_rpad(int val, int width)
+static void ob_put_int_rpad(int val, int width)
 {
   char buf[20];
   int neg = 0;
@@ -140,8 +134,7 @@ ob_put_int_rpad(int val, int width)
 }
 
 // in ty le phan tram dang " 88.3%" hoac "100.0%" (khong dung so thuc)
-static void
-ob_put_pct10(int val, int total)
+static void ob_put_pct10(int val, int total)
 {
   int pct10 = 0;
   if (total > 0 && val > 0)
@@ -161,8 +154,7 @@ ob_put_pct10(int val, int total)
   ob_putc('%');
 }
 
-static int
-is_uint_str(const char *s)
+static int is_uint_str(const char *s)
 {
   if (!s || !*s)
     return 0;
@@ -175,8 +167,7 @@ is_uint_str(const char *s)
 
 // ngan xep da "nghi": khong con mbuf dang bay va khong con ket noi song.
 // TIME_WAIT duoc chap nhan vi khong giu mbuf nao va se tu thu hoi sau 2 MSL.
-static int
-quiescent(struct net_audit *a)
+static int quiescent(struct net_audit *a)
 {
   return a->leaked == 0 && a->tcp_zombie == 0 && a->tcp_rtx_mbufs == 0 &&
          a->tcp_ooo_mbufs == 0 && a->tx_inflight == 0 &&
@@ -191,9 +182,8 @@ struct delta_stats {
   uint   rto_backoff_delta;
 };
 
-static void
-compute_delta(struct net_audit *cur, struct net_audit *prev, int has_prev,
-              struct delta_stats *d)
+static void compute_delta(struct net_audit *cur, struct net_audit *prev,
+                          int has_prev, struct delta_stats *d)
 {
   memset(d, 0, sizeof(*d));
   if (!has_prev || cur->ts_us <= prev->ts_us)
@@ -218,10 +208,9 @@ compute_delta(struct net_audit *cur, struct net_audit *prev, int has_prev,
     d->rto_backoff_delta = cur->rto_backoff_count - prev->rto_backoff_count;
 }
 
-// chon mau ANSI theo nguong free (tuan 7):
+// chon mau ANSI theo nguong free:
 //   Xanh la (> 50%), Vang (20%..50%), Do (< 20% hoac ro ri / zombie)
-static const char *
-free_color(struct net_audit *a, int severe_fault)
+static const char *free_color(struct net_audit *a, int severe_fault)
 {
   if (severe_fault || a->mbuf_total <= 0)
     return ANSI_RED;
@@ -232,8 +221,8 @@ free_color(struct net_audit *a, int severe_fault)
   return ANSI_GREEN;
 }
 
-static void
-draw_mbuf_bar(const char *label, const char *color, int val, int total)
+static void draw_mbuf_bar(const char *label, const char *color, int val,
+                          int total)
 {
   int filled = 0;
   if (total > 0 && val > 0) {
@@ -263,9 +252,8 @@ draw_mbuf_bar(const char *label, const char *color, int val, int total)
 }
 
 // ve man hinh giam sat truc quan ANSI 512 mbuf + telemetry L2/L3 (memaudit -w)
-static void
-render_watch_ansi(struct net_audit *a, struct delta_stats *d, int frame,
-                  int do_clear)
+static void render_watch_ansi(struct net_audit *a, struct delta_stats *d,
+                              int frame, int do_clear)
 {
   int tx_rtx = a->tx_inflight + a->tcp_rtx_mbufs;
   int quiet = (a->tcp_conns == a->tcp_time_wait && a->tx_inflight == 0 &&
@@ -380,8 +368,7 @@ render_watch_ansi(struct net_audit *a, struct delta_stats *d, int frame,
 }
 
 // xuat 1 dong JSON gon (dung chung cho memaudit -j va memaudit -w -j)
-static void
-render_json(struct net_audit *a, struct delta_stats *d)
+static void render_json(struct net_audit *a, struct delta_stats *d)
 {
   ob_puts("{\"ts_us\":");
   ob_put_u64(a->ts_us);
@@ -474,8 +461,7 @@ render_json(struct net_audit *a, struct delta_stats *d)
   ob_flush();
 }
 
-static void
-report(struct net_audit *a)
+static void report(struct net_audit *a)
 {
   int in_use = a->mbuf_total - a->mbuf_free;
 
@@ -508,8 +494,7 @@ report(struct net_audit *a)
 }
 
 // kiem tra cac dieu kien zero-leak, in tung loi. tra ve so loi.
-static int
-verdict(struct net_audit *a, int silent)
+static int verdict(struct net_audit *a, int silent)
 {
   int fail = 0;
 
@@ -545,15 +530,13 @@ verdict(struct net_audit *a, int silent)
   return fail;
 }
 
-static void
-usage(void)
+static void usage(void)
 {
   printf("usage: memaudit [-f] [-j] [-k] [-q sec] [-w [sec] | -w [-j] [-n frames] [-i ticks] [-C]] [-W [frames]]\n");
   exit(1);
 }
 
-int
-main(int argc, char *argv[])
+int main(int argc, char *argv[])
 {
   int flags = 0;
   int wait_sec = 0;
@@ -588,8 +571,8 @@ main(int argc, char *argv[])
       if (i + 1 < argc && is_uint_str(argv[i + 1]))
         max_frames = atoi(argv[++i]);
     } else if (strcmp(argv[i], "-w") == 0) {
-      // tuong thich tuan 6: `memaudit -w <so_giay>` la cho ve trang thai nghi.
-      // tuan 7: `memaudit -w` (khong co so phia sau) la che do watch truc quan.
+      // `memaudit -w <so_giay>`: cho ve trang thai nghi roi chot bien ban.
+      // `memaudit -w` (khong co so phia sau): che do watch truc quan.
       if (i + 1 < argc && is_uint_str(argv[i + 1])) {
         wait_sec = atoi(argv[++i]);
       } else {
@@ -605,7 +588,7 @@ main(int argc, char *argv[])
     exit(0);
   }
 
-  // Che do giam sat truc quan thoi gian thuc (Tuan 7: -w / -W)
+  // Che do giam sat truc quan thoi gian thuc (-w / -W)
   if (watch_mode) {
     int has_prev = 0;
     int frame = 0;
@@ -639,7 +622,7 @@ main(int argc, char *argv[])
     exit(0);
   }
 
-  // Che do kiem toan 1 lan hoac cho ve trang thai nghi (Tuan 6 + -j Tuan 7)
+  // Che do kiem toan 1 lan hoac cho ve trang thai nghi (-w <sec> / -j)
   memset(&a, 0, sizeof(a));
   if (memaudit(&a, 0) < 0 && a.mbuf_total == 0) {
     printf("memaudit: syscall that bai\n");

@@ -7,7 +7,7 @@
 #include "spinlock.h"
 #include "net.h"
 
-// kich thuoc pool mbuf. tuan 4: danh gia nhu cau khi 8 worker httpd cung gui
+// kich thuoc pool mbuf, tinh cho truong hop nhieu worker httpd cung gui
 // du lieu voi TCP Reno/NewReno (cwnd mo rong toi 64 KB ~ 46 segment/ket noi):
 //   rx ring e1000                     : 32 mbuf giu thuong truc
 //   tx ring e1000                     : <= 31 mbuf (thuc te ~0-2 nho tx reclaim)
@@ -60,14 +60,12 @@ struct mbuf_snap {
   uint double_free;
 };
 
-static int
-is_pow2(uint n)
+static int is_pow2(uint n)
 {
   return n != 0 && (n & (n - 1)) == 0;
 }
 
-static void
-mbuf_snapshot_locked(struct mbuf_snap *s, int ev)
+static void mbuf_snapshot_locked(struct mbuf_snap *s, int ev)
 {
   s->ev = ev;
   s->free = mbuf_pool.mbuf_free_count;
@@ -78,39 +76,34 @@ mbuf_snapshot_locked(struct mbuf_snap *s, int ev)
 }
 
 // in su kien ra console. goi sau khi da release mbuf_pool.lock
-static void
-mbuf_report(struct mbuf_snap *s)
+static void mbuf_report(struct mbuf_snap *s)
 {
   switch (s->ev) {
   case MBUF_EV_LOWAT:
-    printk("[mbuf] WARN low watermark: free=%d/%d (<%d), min_free=%d, "
-           "alloc_fail=%d\n",
-           s->free, NMBUF, MBUF_LOWAT, s->min_free, s->alloc_fail);
+    printk("[mbuf] LOW: %d/%d min=%d fail=%d\n",
+           s->free, NMBUF, s->min_free, s->alloc_fail);
     break;
   case MBUF_EV_RECOVER:
-    printk("[mbuf] recovered: free=%d/%d, min_free=%d, alloc_fail=%d, "
-           "wait_sleeps=%d\n",
+    printk("[mbuf] OK: %d/%d min=%d fail=%d sleep=%d\n",
            s->free, NMBUF, s->min_free, s->alloc_fail, s->wait_sleeps);
     break;
   case MBUF_EV_IDLE:
-    printk("[mbuf] idle: free=%d/%d, burst_used=%d, min_free=%d, "
-           "alloc_fail=%d\n",
-           s->free, NMBUF, s->burst_used, s->min_free, s->alloc_fail);
+    printk("[mbuf] idle: %d/%d used=%d min=%d\n",
+           s->free, NMBUF, s->burst_used, s->min_free);
     break;
   case MBUF_EV_ALLOC_FAIL:
-    printk("[mbuf] WARN pool empty: alloc_fail=%d, wait_sleeps=%d\n",
+    printk("[mbuf] EMPTY: fail=%d sleep=%d\n",
            s->alloc_fail, s->wait_sleeps);
     break;
   case MBUF_EV_DOUBLE_FREE:
-    printk("[mbuf] BUG double free ignored (total=%d)\n", s->double_free);
+    printk("[mbuf] BUG: double_free=%d\n", s->double_free);
     break;
   default:
     break;
   }
 }
 
-void
-mbufinit(void)
+void mbufinit(void)
 {
   initlock(&mbuf_pool.lock, "mbuf_pool");
   acquire(&mbuf_pool.lock);
@@ -135,8 +128,7 @@ mbufinit(void)
 
 // lay 1 mbuf ra khoi free list va reset metadata. goi khi dang giu lock,
 // free list phai khac rong. tra ve su kien low watermark neu co.
-static int
-mbuf_take_locked(struct mbuf **out, unsigned int headroom)
+static int mbuf_take_locked(struct mbuf **out, unsigned int headroom)
 {
   struct mbuf *m = mbuf_pool.free_list;
   int ev = MBUF_EV_NONE;
@@ -172,8 +164,7 @@ mbuf_take_locked(struct mbuf **out, unsigned int headroom)
 }
 
 // lay mbuf tu pool, chot san headroom de prepended header
-struct mbuf *
-mbufalloc(unsigned int headroom)
+struct mbuf *mbufalloc(unsigned int headroom)
 {
   struct mbuf *m = 0;
   struct mbuf_snap snap;
@@ -200,8 +191,7 @@ mbufalloc(unsigned int headroom)
 }
 
 // cap phat mbuf cho process context, neu tam thoi het thi sleep cho giai phong
-struct mbuf*
-mbufalloc_wait(unsigned int headroom)
+struct mbuf*mbufalloc_wait(unsigned int headroom)
 {
   struct mbuf *m = 0;
   struct mbuf_snap snap;
@@ -230,8 +220,7 @@ mbufalloc_wait(unsigned int headroom)
 }
 
 // giai phong mbuf hoac giam ref count
-void
-mbuffree(struct mbuf *m)
+void mbuffree(struct mbuf *m)
 {
   struct mbuf_snap snap;
 
@@ -291,8 +280,7 @@ mbuffree(struct mbuf *m)
 }
 
 // so mbuf dang ranh trong pool (doc nhanh, phuc vu kiem toan)
-int
-mbuf_free_count(void)
+int mbuf_free_count(void)
 {
   acquire(&mbuf_pool.lock);
   int n = mbuf_pool.mbuf_free_count;
@@ -300,13 +288,12 @@ mbuf_free_count(void)
   return n;
 }
 
-// tuan 6 & 7: kiem toan pool mbuf.
+// kiem toan pool mbuf.
 // - fast == 0: kiem toan day du 3 chieu (mbuf_free_count, duyet free_list,
 //   quet ref_cnt tren toan mang mbufs[512]) de phat hien vong lap / ro ri.
 // - fast != 0 (NETAUDIT_FAST): doc nhanh O(1) giu khoa ngan phuc vu polling
 //   300ms cua Web Dashboard / memaudit -w, khong gay nghen ngat E1000.
-void
-mbuf_audit(struct net_audit *a, int fast)
+void mbuf_audit(struct net_audit *a, int fast)
 {
   acquire(&mbuf_pool.lock);
 
@@ -352,8 +339,7 @@ mbuf_audit(struct net_audit *a, int fast)
 }
 
 // day nguoc con tro head ve truoc de nhet header moi
-char *
-mbufpush(struct mbuf *m, unsigned int len)
+char *mbufpush(struct mbuf *m, unsigned int len)
 {
   if (m->head - len < m->buf)
     return 0; // khong du headroom
@@ -364,8 +350,7 @@ mbufpush(struct mbuf *m, unsigned int len)
 }
 
 // cat bot header o dau va dich head ra sau
-char *
-mbufpull(struct mbuf *m, unsigned int len)
+char *mbufpull(struct mbuf *m, unsigned int len)
 {
   char *temp = m->head;
   if (len > m->len)
@@ -377,8 +362,7 @@ mbufpull(struct mbuf *m, unsigned int len)
 }
 
 // noi them du lieu vao duoi
-char *
-mbufput(struct mbuf *m, unsigned int len)
+char *mbufput(struct mbuf *m, unsigned int len)
 {
   char *temp = m->head + m->len;
   if ((m->head - m->buf) + m->len + len > MBUF_SIZE)
@@ -389,8 +373,7 @@ mbufput(struct mbuf *m, unsigned int len)
 }
 
 // cat bot du lieu o duoi
-void
-mbuftrim(struct mbuf *m, unsigned int len)
+void mbuftrim(struct mbuf *m, unsigned int len)
 {
   if (len < m->len)
     m->len = len;

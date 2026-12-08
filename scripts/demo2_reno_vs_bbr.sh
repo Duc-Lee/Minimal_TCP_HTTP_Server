@@ -1,167 +1,186 @@
 #!/usr/bin/env bash
-# demo 2: so sanh hieu nang tcp reno va google bbr khi tai file 1mb duoi mat goi
+# Demo 2: So sanh hieu nang TCP Reno va Google BBR khi tai file 1 MB duoi mat goi.
 
-set -e
+set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT_DIR"
+# shellcheck source=scripts/common.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
+cd "$PROJECT_ROOT"
 
 PORT="${PORT:-20182}"
-RST_PORT=$((PORT + 1))
 LOSS_RATE="10"
 NO_OPEN=0
-while [ $# -gt 0 ]; do
+CHART_PNG="${CHART_PNG:-$ARTIFACTS_DIR/demo2_reno_vs_bbr.png}"
+
+usage() {
+  echo "Usage: $0 [--no-open] [-o|--output CHART_PNG] [loss_rate_pct]"
+  echo "  PORT env var overrides host TCP port (default: 20182)."
+  echo "  OUT_DIR env var overrides default output directory (default: artifacts/)."
+}
+
+while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-open) NO_OPEN=1 ;;
+    -o|--output)
+      [[ $# -ge 2 ]] || { echo "loi: thieu duong dan sau $1" >&2; exit 1; }
+      CHART_PNG="$2"
+      shift
+      ;;
+    -h|--help) usage; exit 0 ;;
     *) LOSS_RATE="$1" ;;
   esac
   shift
 done
-if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-  NO_OPEN=1
-fi
-TMP_DIR="$(mktemp -d /tmp/xv6_demo2.XXXXXX)"
-FIFO="$TMP_DIR/qemu.in"
-LOG="$TMP_DIR/qemu.log"
-QEMU_PID=""
 
-cleanup() {
-  exec 3>&- 2>/dev/null || true
-  if [ -n "$QEMU_PID" ] && kill -0 "$QEMU_PID" 2>/dev/null; then
-    kill "$QEMU_PID" 2>/dev/null || true
-    wait "$QEMU_PID" 2>/dev/null || true
-  fi
-  rm -rf "$TMP_DIR"
-}
-trap cleanup EXIT
+require_cmds qemu-system-riscv64 curl sha256sum awk python3
+ensure_build 1
+setup_workdir xv6_demo2
 
-if [ ! -f kernel/kernel ] || [ ! -f fs.img ]; then
-  echo "dang bien dich kernel va fs.img..."
-  make -j4 >/dev/null && make fs.img >/dev/null
-fi
-
-wait_log() {
-  local pat="$1"
-  local timeout_s="$2"
-  local elapsed=0
-  while [ "$elapsed" -lt $((timeout_s * 5)) ]; do
-    if grep -Eq "$pat" "$LOG" 2>/dev/null; then
-      return 0
-    fi
-    sleep 0.2
-    elapsed=$((elapsed + 1))
-  done
-  return 1
-}
+fifo="$WORKDIR/qemu.in"
+log_file="$WORKDIR/qemu.log"
 
 echo "=== DEMO 2: SO SANH TCP RENO VS GOOGLE BBR (MAT GOI ${LOSS_RATE}%, FILE 1 MB) ==="
 
-mkfifo "$FIFO"
-exec 3<>"$FIFO"
+start_xv6 "$PORT" "$fifo" "$log_file"
+start_httpd "$log_file"
 
-qemu-system-riscv64 \
-  -machine virt -bios none -kernel kernel/kernel -m 128M -smp 3 -nographic \
-  -global virtio-mmio.force-legacy=false \
-  -drive file=fs.img,if=none,format=raw,id=x0 \
-  -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0 \
-  -netdev "user,id=net0,hostfwd=tcp::${PORT}-:80,hostfwd=tcp::${RST_PORT}-:81" \
-  -device e1000,netdev=net0,bus=pcie.0 \
-  <"$FIFO" >"$LOG" 2>&1 &
-QEMU_PID=$!
-
-if ! wait_log "init: starting sh" 15; then
-  echo "loi: khong khoi dong duoc xv6 tren cong $PORT"
-  exit 1
-fi
-
-echo "httpd &" >&3
-wait_log "httpd: port 80" 8
 echo "setloss ${LOSS_RATE}" >&3
-sleep 0.5
-echo "-> Live Web Dashboard: http://127.0.0.1:${PORT}/ (API: /api/metrics)"
+wait_log "$log_file" "set loss rate" 5 || true
+sleep 0.3
 
-SRC_SHA=$(sha256sum user/largefile.bin | awk '{print $1}')
+expected_sha=$(sha256sum "$PROJECT_ROOT/user/largefile.bin" | awk '{print $1}')
 
-run_download() {
+download_with_cc() {
   local cc_id="$1"
-  local out_file="$2"
+  local dest_path="$2"
   echo "setcc ${cc_id}" >&3
   sleep 0.4
-  curl -s -S -o "$out_file" -m 90 \
+  fetch_url -o "$dest_path" -m 90 \
     -w "%{http_code} %{size_download} %{time_total} %{speed_download}" \
     "http://127.0.0.1:${PORT}/largefile.bin"
 }
 
+capture_tcptrace() {
+  local marker="$1"
+  local dest_json="$2"
+  echo "echo BEGIN_${marker}" >&3
+  echo "tcptrace --json" >&3
+  echo "echo END_${marker}" >&3
+  wait_log "$log_file" "(^|\\$ )END_${marker}$" 12 || true
+
+  python3 - "$log_file" "$marker" "$dest_json" <<'PY'
+import json
+import re
+import sys
+
+log_path, marker, dest_path = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(log_path, "r", encoding="utf-8", errors="ignore") as f:
+    lines = f.read().splitlines()
+
+in_block = False
+begin_re = re.compile(rf"^(?:\$\s*)?BEGIN_{re.escape(marker)}$")
+end_re = re.compile(rf"^(?:\$\s*)?END_{re.escape(marker)}$")
+json_re = re.compile(r'(\{"cc_name":[^\r\n]+\]\})')
+
+for line in lines:
+    text = line.strip()
+    if begin_re.match(text):
+        in_block = True
+        continue
+    if end_re.match(text):
+        in_block = False
+        continue
+    if in_block:
+        match = json_re.search(text)
+        if not match:
+            continue
+        try:
+            payload = json.loads(match.group(1))
+        except json.JSONDecodeError:
+            continue
+        with open(dest_path, "w", encoding="utf-8") as out_file:
+            json.dump(payload, out_file)
+        break
+PY
+}
+
 echo "-> [1/2] dang tai 1 MB voi TCP Reno (setcc 0, loss ${LOSS_RATE}%)..."
-RENO_OUT=$(run_download 0 "$TMP_DIR/reno.bin")
-RENO_CODE=$(echo "$RENO_OUT" | awk '{print $1}')
-RENO_SIZE=$(echo "$RENO_OUT" | awk '{print $2}')
-RENO_TIME=$(echo "$RENO_OUT" | awk '{printf "%.2f", $3}')
-RENO_KBPS=$(echo "$RENO_OUT" | awk '{printf "%.1f", $4 / 1024}')
-RENO_SHA=$(sha256sum "$TMP_DIR/reno.bin" | awk '{print $1}')
-curl -s -S -m 10 "http://127.0.0.1:${PORT}/api/events?n=256" -o "$TMP_DIR/reno_raw.json" || true
+reno_stats=$(download_with_cc 0 "$WORKDIR/reno.bin")
+reno_code=$(awk '{print $1}' <<<"$reno_stats")
+reno_size=$(awk '{print $2}' <<<"$reno_stats")
+reno_sec=$(awk '{printf "%.2f", $3}' <<<"$reno_stats")
+reno_kbps=$(awk '{printf "%.1f", $4 / 1024}' <<<"$reno_stats")
+reno_sha=$(sha256sum "$WORKDIR/reno.bin" | awk '{print $1}')
+capture_tcptrace "RENO" "$WORKDIR/reno_raw.json"
 
 sleep 0.6
 
 echo "-> [2/2] dang tai 1 MB voi Google BBR (setcc 1, loss ${LOSS_RATE}%)..."
-BBR_OUT=$(run_download 1 "$TMP_DIR/bbr.bin")
-BBR_CODE=$(echo "$BBR_OUT" | awk '{print $1}')
-BBR_SIZE=$(echo "$BBR_OUT" | awk '{print $2}')
-BBR_TIME=$(echo "$BBR_OUT" | awk '{printf "%.2f", $3}')
-BBR_KBPS=$(echo "$BBR_OUT" | awk '{printf "%.1f", $4 / 1024}')
-BBR_SHA=$(sha256sum "$TMP_DIR/bbr.bin" | awk '{print $1}')
-curl -s -S -m 10 "http://127.0.0.1:${PORT}/api/events?n=256" -o "$TMP_DIR/bbr_raw.json" || true
+bbr_stats=$(download_with_cc 1 "$WORKDIR/bbr.bin")
+bbr_code=$(awk '{print $1}' <<<"$bbr_stats")
+bbr_size=$(awk '{print $2}' <<<"$bbr_stats")
+bbr_sec=$(awk '{printf "%.2f", $3}' <<<"$bbr_stats")
+bbr_kbps=$(awk '{printf "%.1f", $4 / 1024}' <<<"$bbr_stats")
+bbr_sha=$(sha256sum "$WORKDIR/bbr.bin" | awk '{print $1}')
+capture_tcptrace "BBR" "$WORKDIR/bbr_raw.json"
 
-if [ "$RENO_CODE" != "200" ] || [ "$RENO_SIZE" != "1048576" ] || [ "$RENO_SHA" != "$SRC_SHA" ]; then
-  echo "loi: luot tai TCP Reno khong hop le"
+if [[ "$reno_code" != "200" || "$reno_size" != "1048576" || "$reno_sha" != "$expected_sha" ]]; then
+  echo "loi: luot tai TCP Reno khong hop le (code=$reno_code size=$reno_size)" >&2
   exit 1
 fi
-if [ "$BBR_CODE" != "200" ] || [ "$BBR_SIZE" != "1048576" ] || [ "$BBR_SHA" != "$SRC_SHA" ]; then
-  echo "loi: luot tai Google BBR khong hop le"
+if [[ "$bbr_code" != "200" || "$bbr_size" != "1048576" || "$bbr_sha" != "$expected_sha" ]]; then
+  echo "loi: luot tai Google BBR khong hop le (code=$bbr_code size=$bbr_size)" >&2
   exit 1
 fi
 
-SPEEDUP=$(awk -v r="$RENO_TIME" -v b="$BBR_TIME" 'BEGIN { if (b > 0) printf "%.2f", r / b; else print "0.00" }')
+speedup=$(awk -v r="$reno_sec" -v b="$bbr_sec" 'BEGIN { if (b > 0) printf "%.2f", r / b; else print "0.00" }')
 
 echo ""
 echo "bang so sanh ket qua thuc nghiem (1,048,576 bytes, loss ${LOSS_RATE}%):"
 echo "--------------------------------------------------------------------"
 printf "%-22s | %-12s | %-14s | %-10s\n" "Thuat toan" "Thoi gian" "Thong luong" "SHA-256"
 echo "--------------------------------------------------------------------"
-printf "%-22s | %-12s | %-14s | %-10s\n" "TCP Reno (RFC 5681)" "${RENO_TIME} s" "${RENO_KBPS} KB/s" "KHOP 100%"
-printf "%-22s | %-12s | %-14s | %-10s\n" "Google BBR (4-Phase)" "${BBR_TIME} s" "${BBR_KBPS} KB/s" "KHOP 100%"
+printf "%-22s | %-12s | %-14s | %-10s\n" "TCP Reno (RFC 5681)" "${reno_sec} s" "${reno_kbps} KB/s" "KHOP 100%"
+printf "%-22s | %-12s | %-14s | %-10s\n" "Google BBR (4-Phase)" "${bbr_sec} s" "${bbr_kbps} KB/s" "KHOP 100%"
 echo "--------------------------------------------------------------------"
-echo "he so tang toc (BBR so voi Reno): ${SPEEDUP}x"
+echo "he so tang toc (BBR so voi Reno): ${speedup}x"
 
-# loc su kien cwnd cua tung thuat toan va ve bieu do so sanh
-RENO_EV_JSON="$TMP_DIR/reno_events.json"
-BBR_EV_JSON="$TMP_DIR/bbr_events.json"
-CHART_PNG="/tmp/demo2_reno_vs_bbr.png"
-REPORT_HTML="/tmp/demo2_report.html"
+reno_events="$WORKDIR/reno_events.json"
+bbr_events="$WORKDIR/bbr_events.json"
 
-if python3 - "$TMP_DIR/reno_raw.json" "$TMP_DIR/bbr_raw.json" "$RENO_EV_JSON" "$BBR_EV_JSON" <<'PY'
-import json, sys
-for src, dst, target_cc in [(sys.argv[1], sys.argv[3], "RENO"), (sys.argv[2], sys.argv[4], "BBR")]:
+if python3 - "$WORKDIR/reno_raw.json" "$WORKDIR/bbr_raw.json" "$reno_events" "$bbr_events" <<'PY'
+import json
+import sys
+
+for src, dst, target_cc in (
+    (sys.argv[1], sys.argv[3], "RENO"),
+    (sys.argv[2], sys.argv[4], "BBR"),
+):
     try:
-        data = json.load(open(src))
+        with open(src, "r", encoding="utf-8") as f:
+            payload = json.load(f)
     except Exception:
         sys.exit(1)
-    evs = [e for e in data.get("events", []) if e.get("cc") == target_cc]
-    if not evs:
+    filtered = [ev for ev in payload.get("events", []) if ev.get("cc") == target_cc]
+    if not filtered:
         sys.exit(1)
-    data["events"] = evs
-    json.dump(data, open(dst, "w"))
+    payload["events"] = filtered
+    with open(dst, "w", encoding="utf-8") as f:
+        json.dump(payload, f)
 PY
 then
-  python3 scripts/plot_cwnd.py \
-    --compare "TCP Reno (Loss ${LOSS_RATE}%):${RENO_EV_JSON}" "Google BBR (Loss ${LOSS_RATE}%):${BBR_EV_JSON}" \
-    -o "$CHART_PNG" --html "$REPORT_HTML" --no-open \
+  plot_args=(
+    --compare "TCP Reno (Loss ${LOSS_RATE}%):${reno_events}" "Google BBR (Loss ${LOSS_RATE}%):${bbr_events}"
+    -o "$CHART_PNG"
     --title "So sanh cwnd: TCP Reno vs Google BBR (Loss ${LOSS_RATE}%)"
-  echo "bieu do so sanh: $CHART_PNG"
-  echo "bao cao html   : $REPORT_HTML"
-  if [ "$NO_OPEN" -eq 0 ] && command -v xdg-open >/dev/null 2>&1; then
-    xdg-open "$REPORT_HTML" >/dev/null 2>&1 &
+  )
+  if ! can_open_gui "$NO_OPEN"; then
+    plot_args+=(--no-open)
   fi
+  python3 "$PROJECT_ROOT/scripts/plot_cwnd.py" "${plot_args[@]}"
+  echo "bieu do so sanh: $CHART_PNG"
+else
+  echo "canh bao: khong tach duoc su kien tcptrace --json de ve bieu do PNG" >&2
 fi
 
 echo "ket luan: PASS"

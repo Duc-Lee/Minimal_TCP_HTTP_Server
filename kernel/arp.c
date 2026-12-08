@@ -25,15 +25,14 @@ struct arp_entry {
 static struct {
   struct spinlock lock;
   struct arp_entry entries[ARP_TABLE_SIZE];
-  uint resolve_count; // tuan 7: tong so lan tra cuu arp (hit + miss)
-  uint miss_count;    // tuan 7: so lan arp cache miss (gui arp request)
+  uint resolve_count; // tong so lan tra cuu arp (hit + miss)
+  uint miss_count;    // so lan arp cache miss (gui arp request)
 } arp_cache;
 
 extern uint8 local_mac[ETH_ADDR_LEN];
 extern uint32 local_ip;
 
-void
-arp_init(void)
+void arp_init(void)
 {
   initlock(&arp_cache.lock, "arp_cache");
   acquire(&arp_cache.lock);
@@ -48,8 +47,7 @@ arp_init(void)
 }
 
 // giai phong cac mbuf dang cho trong pending_queue cua mot entry
-static void
-arp_drop_pending(struct arp_entry *e)
+static void arp_drop_pending(struct arp_entry *e)
 {
   struct mbuf *p = e->pending_queue;
   e->pending_queue = 0;
@@ -63,8 +61,7 @@ arp_drop_pending(struct arp_entry *e)
 
 // quet bang arp: xoa entry het han va giai phong goi dang cho
 // goi tu clockintr moi tick, nhung chi thuc su quet moi ARP_SWEEP_TICKS
-void
-arp_age_tick(void)
+void arp_age_tick(void)
 {
   if (ticks % ARP_SWEEP_TICKS != 0)
     return;
@@ -88,9 +85,8 @@ arp_age_tick(void)
   release(&arp_cache.lock);
 }
 
-// tuan 6 & 7: kiem toan bang arp (16 slot = O(1)) va bo dem arp resolve/miss
-void
-arp_audit(struct net_audit *a, int fast)
+// kiem toan bang arp (16 slot = O(1)) va bo dem arp resolve/miss
+void arp_audit(struct net_audit *a, int fast)
 {
   int valid = 0, pend_entries = 0, pend_mbufs = 0;
   uint resolves, misses;
@@ -118,11 +114,10 @@ arp_audit(struct net_audit *a, int fast)
   a->arp_miss_count = misses;
 }
 
-// tuan 6: xoa sach bang arp (giai phong moi goi dang cho, vo hieu moi entry).
+// xoa sach bang arp (giai phong moi goi dang cho, vo hieu moi entry).
 // dung khi kiem toan de chung minh bang arp khong giu mbuf nao; mac se duoc
 // hoc lai tu dong o goi tiep theo (arp_resolve -> arp request).
-void
-arp_flush(void)
+void arp_flush(void)
 {
   acquire(&arp_cache.lock);
   for (int i = 0; i < ARP_TABLE_SIZE; i++) {
@@ -133,8 +128,7 @@ arp_flush(void)
 }
 
 // gui arp reply ve cho host
-static void
-arp_send_reply(uint32 target_ip, uint8 *target_mac)
+static void arp_send_reply(uint32 target_ip, uint8 *target_mac)
 {
   struct mbuf *m = mbufalloc(MBUF_DEFAULT_HEAD);
   if (!m)
@@ -164,8 +158,7 @@ arp_send_reply(uint32 target_ip, uint8 *target_mac)
 }
 
 // broadcast arp request
-static void
-arp_send_request(uint32 target_ip)
+static void arp_send_request(uint32 target_ip)
 {
   struct mbuf *m = mbufalloc(MBUF_DEFAULT_HEAD);
   if (!m)
@@ -198,8 +191,7 @@ arp_send_request(uint32 target_ip)
 }
 
 // xu ly goi arp den
-void
-arp_input(struct mbuf *m)
+void arp_input(struct mbuf *m)
 {
   struct arp *arphdr;
 
@@ -278,8 +270,7 @@ arp_input(struct mbuf *m)
 }
 
 // tim mac theo ip, neu chua co thi luu vao queue va broadcast request
-int
-arp_resolve(uint32 ip, uint8 *mac_out, struct mbuf *pending_m)
+int arp_resolve(uint32 ip, uint8 *mac_out, struct mbuf *pending_m)
 {
   acquire(&arp_cache.lock);
   arp_cache.resolve_count++;

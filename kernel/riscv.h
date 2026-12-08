@@ -1,4 +1,8 @@
+#ifndef _RISCV_H_
+#define _RISCV_H_
+
 #ifndef __ASSEMBLER__
+#include "types.h"
 
 // which hart (core) is this?
 static inline uint64
@@ -305,7 +309,7 @@ r_time()
   return x;
 }
 
-// ---- bo dem phan cung risc-v (tuan 5 - TV1, ha tang do thoi gian cho BBR) ----
+// ---- bo dem phan cung risc-v (ha tang do thoi gian cho BBR) ----
 
 // cac bit trong mcounteren / scounteren: cho phep mode thap hon doc counter.
 // thieu bit tuong ung thi lenh csrr cycle/time/instret o S/U-mode se bi
@@ -482,3 +486,5 @@ typedef uint64 *pagetable_t; // 512 PTEs
 // Sv39, to avoid having to sign-extend virtual addresses
 // that have the high bit set.
 #define MAXVA (1L << (9 + 9 + 9 + 12 - 1))
+
+#endif // _RISCV_H_

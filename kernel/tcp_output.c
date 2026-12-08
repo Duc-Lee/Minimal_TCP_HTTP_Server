@@ -8,8 +8,7 @@
 #include "net.h"
 
 // clone mbuf de giu lai trong queue truyen lai phong khi mat goi
-static struct mbuf *
-mbuf_clone_for_retransmit(struct mbuf *m, uint32 seq_end)
+static struct mbuf *mbuf_clone_for_retransmit(struct mbuf *m, uint32 seq_end)
 {
   struct mbuf *clone = mbufalloc(MBUF_DEFAULT_HEAD);
   if (!clone)
@@ -29,8 +28,7 @@ mbuf_clone_for_retransmit(struct mbuf *m, uint32 seq_end)
 }
 
 // tao header tcp, tinh checksum va gui xuong tang ip
-int
-tcp_output(struct tcp_pcb *pcb, struct mbuf *m, uint8 flags)
+int tcp_output(struct tcp_pcb *pcb, struct mbuf *m, uint8 flags)
 {
   struct tcphdr *th;
   int datalen;
@@ -129,7 +127,7 @@ tcp_output(struct tcp_pcb *pcb, struct mbuf *m, uint8 flags)
       return -1;
     }
     acquire(&pcb->lock);
-    // dau thoi gian us + snapshot delivered cho do rtt/delivery rate (tuan 5)
+    // dau thoi gian us + snapshot delivered cho do rtt/delivery rate
     tcp_rate_on_send(pcb, clone);
     struct mbuf **tail = &pcb->retransmit_q;
     while (*tail)
@@ -145,10 +143,9 @@ tcp_output(struct tcp_pcb *pcb, struct mbuf *m, uint8 flags)
 }
 
 // phan hoi goi tin co co RST theo chuan RFC 793 khi nhan segment tai cong dong
-void
-tcp_send_rst(uint32 local_ip, uint16 local_port, uint32 remote_ip,
-             uint16 remote_port, uint32 in_seq, uint32 in_ack,
-             uint8 in_flags, int in_datalen)
+void tcp_send_rst(uint32 local_ip, uint16 local_port, uint32 remote_ip,
+                  uint16 remote_port, uint32 in_seq, uint32 in_ack,
+                  uint8 in_flags, int in_datalen)
 {
   if (in_flags & TCP_FLAG_RST)
     return;

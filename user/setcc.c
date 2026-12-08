@@ -2,14 +2,12 @@
 #include "kernel/stat.h"
 #include "user/user.h"
 
-static void
-usage(void)
+static void usage(void)
 {
   printf("usage: setcc [0|1|2|reno|bbr|basic|status]\n");
 }
 
-static const char *
-cc_name(int algo)
+static const char *cc_name(int algo)
 {
   if (algo == CC_BBR)
     return "BBR";
@@ -18,8 +16,7 @@ cc_name(int algo)
   return "Reno";
 }
 
-int
-main(int argc, char *argv[])
+int main(int argc, char *argv[])
 {
   if (argc < 2 || strcmp(argv[1], "status") == 0) {
     int cur = get_cc();

@@ -7,8 +7,7 @@
 #include "net.h"
 
 // day payload vao rx_buf cua socket
-static inline void
-sock_push_data(struct tcp_pcb *pcb, struct mbuf *m)
+static inline void sock_push_data(struct tcp_pcb *pcb, struct mbuf *m)
 {
   struct socket *s = (struct socket *)pcb->sock;
   if (!s || m->len == 0) {
@@ -24,8 +23,7 @@ sock_push_data(struct tcp_pcb *pcb, struct mbuf *m)
 #define TCP_OOO_MAX 16
 
 // chen segment out-of-order vao ooo_queue theo thu tu seq tang dan
-static void
-tcp_ooo_insert(struct tcp_pcb *pcb, struct mbuf *m, uint32 seq)
+static void tcp_ooo_insert(struct tcp_pcb *pcb, struct mbuf *m, uint32 seq)
 {
   m->seq = seq;
   m->seq_end = seq + m->len;
@@ -59,8 +57,8 @@ tcp_ooo_insert(struct tcp_pcb *pcb, struct mbuf *m, uint32 seq)
 }
 
 // phan tich tuy chon tcp options (MSS, Window Scale)
-static void
-tcp_parse_options(struct tcphdr *th, int hlen, struct tcp_options *opt)
+static void tcp_parse_options(struct tcphdr *th, int hlen,
+                              struct tcp_options *opt)
 {
   opt->has_mss = 0;
   opt->has_wscale = 0;
@@ -93,8 +91,7 @@ tcp_parse_options(struct tcphdr *th, int hlen, struct tcp_options *opt)
 }
 
 // giai phong mbuf, nha khoa pcb va gui lai mot goi ACK thuan
-static inline void
-tcp_discard_and_ack(struct tcp_pcb *pcb, struct mbuf *m)
+static inline void tcp_discard_and_ack(struct tcp_pcb *pcb, struct mbuf *m)
 {
   release(&pcb->lock);
   mbuffree(m);
@@ -102,8 +99,7 @@ tcp_discard_and_ack(struct tcp_pcb *pcb, struct mbuf *m)
 }
 
 // xu ly ack, don retransmit_q, fast retransmit va wakeup writer
-static void
-tcp_handle_ack(struct tcp_pcb *pcb, uint32 ack, uint16 win)
+static void tcp_handle_ack(struct tcp_pcb *pcb, uint32 ack, uint16 win)
 {
   uint32 eff_win = (uint32)win;
   if (pcb->wscale_ok)
@@ -126,7 +122,7 @@ tcp_handle_ack(struct tcp_pcb *pcb, uint32 ack, uint16 win)
         // karn: chi lay mau rtt tu segment chua tung gui lai
         if (!done->retransmitted) {
           if (done->send_us != 0 && now_us >= done->send_us) {
-            // tuan 5: rtt do phan giai us tu dong ho phan cung, lam tron len ms
+            // rtt do phan giai us tu dong ho phan cung, lam tron len ms
             uint64 rtt_us = now_us - done->send_us;
             sample_ms = (uint32)((rtt_us + 999) / 1000);
             if (sample_ms == 0)
@@ -171,8 +167,7 @@ tcp_handle_ack(struct tcp_pcb *pcb, uint32 ack, uint16 win)
 }
 
 // diem vao xu ly segment tcp tu ip layer
-void
-tcp_input(struct mbuf *m, uint32 src_ip, uint32 dst_ip)
+void tcp_input(struct mbuf *m, uint32 src_ip, uint32 dst_ip)
 {
   struct tcphdr *th;
 
@@ -248,7 +243,7 @@ tcp_input(struct mbuf *m, uint32 src_ip, uint32 dst_ip)
         q = next;
       }
       pcb->ooo_queue = 0;
-      // tuan 6 (TV1): ket noi da chet -> tra ngay cac segment cho truyen lai.
+      // ket noi da chet -> tra ngay cac segment cho truyen lai.
       // truoc day retransmit_q bi bo quen: tcp_timer_process bo qua pcb
       // CLOSED nen cac mbuf nay khong bao gio duoc giai phong.
       struct mbuf *r = pcb->retransmit_q;
@@ -679,10 +674,9 @@ tcp_input(struct mbuf *m, uint32 src_ip, uint32 dst_ip)
 }
 
 // tao goi tin tcp gia lap de kiem thu cac tinh huong bien va goi rac
-static void
-inject_test_tcp(uint32 src_ip, uint16 sport, uint32 dst_ip, uint16 dport,
-                uint32 seq, uint32 ack, uint8 flags, uint16 win, uint8 off,
-                int extra_len, int bad_cksum)
+static void inject_test_tcp(uint32 src_ip, uint16 sport, uint32 dst_ip,
+                            uint16 dport, uint32 seq, uint32 ack, uint8 flags,
+                            uint16 win, uint8 off, int extra_len, int bad_cksum)
 {
   struct mbuf *m = mbufalloc(MBUF_DEFAULT_HEAD);
   if (!m)
@@ -708,9 +702,8 @@ inject_test_tcp(uint32 src_ip, uint16 sport, uint32 dst_ip, uint16 dport,
   tcp_input(m, src_ip, dst_ip);
 }
 
-// tuan 6 (TV2): tu dong kiem thu cac tinh huong bien FSM, goi rac & TIME_WAIT
-int
-tcp_edge_selftest(void)
+// tu dong kiem thu cac tinh huong bien FSM, goi rac & TIME_WAIT
+int tcp_edge_selftest(void)
 {
   int step = 1;
   uint32 lip = 0x0a00020f; // 10.0.2.15
@@ -831,16 +824,16 @@ tcp_edge_selftest(void)
   struct net_audit a;
   net_audit_collect(&a, NETAUDIT_FLUSH_ARP);
   if (a.tcp_zombie != 0 || a.leaked != 0) {
-    printk("tcp_edge_selftest: FAIL audit zombie=%d leaked=%d state=%d\n",
+    printk("tcp_edge_selftest: FAIL zomb=%d leak=%d st=%d\n",
            a.tcp_zombie, a.leaked, pcb->state);
     return -1;
   }
 
-  printk("tcp_edge_selftest: PASS (garbage/ooO/SYN_RCVD/CLOSING/TIME_WAIT/LAST_ACK)\n");
+  printk("tcp_edge_selftest: PASS\n");
   return 0;
 
 fail:
-  printk("tcp_edge_selftest: FAIL at step=%d state=%d una=%u nxt=%u rcv=%u\n",
+  printk("tcp_edge_selftest: FAIL step=%d st=%d una=%u nxt=%u rcv=%u\n",
          step, pcb->state, pcb->snd_una, pcb->snd_nxt, pcb->rcv_nxt);
   tcp_pcb_free(pcb);
   arp_flush();

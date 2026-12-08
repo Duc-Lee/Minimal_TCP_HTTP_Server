@@ -31,8 +31,7 @@ uint16 in_cksum(const void *buf, int len)
 }
 
 // tinh tcp checksum kem pseudo header
-uint16
-tcp_checksum(struct mbuf *m, uint32 src_ip, uint32 dst_ip)
+uint16 tcp_checksum(struct mbuf *m, uint32 src_ip, uint32 dst_ip)
 {
   uint32 sum = 0;
   uint8 ph[12];

@@ -7,7 +7,7 @@
 #include "e1000_dev.h"
 #include "net.h"
 
-// tuan 4: nang ring tu 16 len 32 descriptor de chiu burst tu nhieu worker.
+// dung 32 descriptor cho moi ring de chiu burst tu nhieu worker.
 // tdlen/rdlen phai la boi so 128 byte (8 descriptor x 16 byte).
 // rx ring giu thuong truc RX_RING_SIZE mbuf cua pool (xem NMBUF trong mbuf.c).
 #define TX_RING_SIZE 32
@@ -32,33 +32,32 @@ static struct mbuf *rx_mbufs[RX_RING_SIZE];
 static uint32 tx_tail;  // slot ke tiep driver se ghi (ban sao cua tdt)
 static uint32 tx_clean; // slot cu nhat chua thu hoi
 static int tx_inflight; // so slot dang giu mbuf
-static int rx_ring_inited; // so slot rx da gan mbuf (RX_RING_SIZE sau e1000_init)
+static int
+  rx_ring_inited; // so slot rx da gan mbuf (RX_RING_SIZE sau e1000_init)
 
 // thong ke driver. tx_* bao ve boi e1000_lock; rx_* chi cap nhat trong
 // e1000_intr (plic chi giao irq e1000 cho 1 hart tai 1 thoi diem).
 static struct {
-  uint   tx_packets;     // goi da dua xuong card
-  uint64 tx_bytes;       // tong byte da dua xuong card (tuan 7)
-  uint   tx_reclaimed;   // descriptor tx da thu hoi mbuf
-  uint   tx_ring_full;   // goi bi drop vi tx ring day
-  uint   tx_loss_sim;    // goi bi drop boi bo gia lap mat goi (setloss)
-  int    tx_inflight_max;// so slot tx in-flight cao nhat tung thay
-  uint   rx_packets;     // goi nhan chuyen len eth_input
-  uint64 rx_bytes;       // tong byte da nhan chuyen len eth_input (tuan 7)
-  uint   rx_nombuf;      // goi nhan bi drop vi het mbuf de bu vao ring
-  uint   rx_overrun;     // so lan card bao rx overrun (ring het descriptor)
-  int    rx_ring_peak;   // dinh so goi cho xu ly dong thoi tren rx ring (tuan 7)
+  uint tx_packets;     // goi da dua xuong card
+  uint64 tx_bytes;     // tong byte da dua xuong card
+  uint tx_reclaimed;   // descriptor tx da thu hoi mbuf
+  uint tx_ring_full;   // goi bi drop vi tx ring day
+  uint tx_loss_sim;    // goi bi drop boi bo gia lap mat goi (setloss)
+  int tx_inflight_max; // so slot tx in-flight cao nhat tung thay
+  uint rx_packets;     // goi nhan chuyen len eth_input
+  uint64 rx_bytes;     // tong byte da nhan chuyen len eth_input
+  uint rx_nombuf;      // goi nhan bi drop vi het mbuf de bu vao ring
+  uint rx_overrun;     // so lan card bao rx overrun (ring het descriptor)
+  int rx_ring_peak;    // dinh so goi cho xu ly dong thoi tren rx ring
 } e1000_stats;
 
-static int
-is_pow2(uint n)
+static int is_pow2(uint n)
 {
   return n != 0 && (n & (n - 1)) == 0;
 }
 
 // doc status descriptor qua volatile vi card ghi vao bang dma
-static inline uint8
-desc_status(volatile uint8 *status)
+static inline uint8 desc_status(volatile uint8 *status)
 {
   return *status;
 }
@@ -70,19 +69,19 @@ uint8 local_mac[ETH_ADDR_LEN] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
 static uint32 packet_loss_seed = 12345;
 static int packet_loss_rate = 0; // mac dinh 0%, bat bang setloss khi can test
 
-int
-e1000_set_loss_rate(int rate)
+int e1000_set_loss_rate(int rate)
 {
-  if (rate < 0) rate = 0;
-  if (rate > 100) rate = 100;
+  if (rate < 0)
+    rate = 0;
+  if (rate > 100)
+    rate = 100;
   acquire(&e1000_lock);
   packet_loss_rate = rate;
   release(&e1000_lock);
   return packet_loss_rate;
 }
 
-int
-e1000_get_loss_rate(void)
+int e1000_get_loss_rate(void)
 {
   acquire(&e1000_lock);
   int r = packet_loss_rate;
@@ -90,8 +89,7 @@ e1000_get_loss_rate(void)
   return r;
 }
 
-static int
-should_drop_packet(void)
+static int should_drop_packet(void)
 {
   if (packet_loss_rate <= 0)
     return 0;
@@ -100,8 +98,7 @@ should_drop_packet(void)
 }
 
 // khoi tao dma ring tx va rx
-void
-e1000_init(uint32 *e1000_regs)
+void e1000_init(uint32 *e1000_regs)
 {
   int i;
   regs = e1000_regs;
@@ -177,14 +174,13 @@ e1000_init(uint32 *e1000_regs)
 
   release(&e1000_lock);
 
-  printk("e1000: rx_ring=%d tx_ring=%d\n", RX_RING_SIZE, TX_RING_SIZE);
+  printk("e1000: rx=%d tx=%d\n", RX_RING_SIZE, TX_RING_SIZE);
 }
 
 // thu hoi cac descriptor tx card da gui xong (dd=1) va tra mbuf ve pool ngay,
 // thay vi doi den khi slot duoc dung lai (truoc day co the giam toi 16 mbuf).
 // goi khi dang giu e1000_lock. tra ve so slot da thu hoi.
-static int
-e1000_tx_reclaim_locked(void)
+static int e1000_tx_reclaim_locked(void)
 {
   int n = 0;
 
@@ -203,13 +199,12 @@ e1000_tx_reclaim_locked(void)
   return n;
 }
 
-// tuan 6 & 7: kiem toan mbuf do driver giu & telemetry NIC.
+// kiem toan mbuf do driver giu & telemetry NIC.
 // - fast == 0: thu hoi ngay cac descriptor tx da gui xong (dd=1) va quet truc
 //   tiep rx_mbufs[]/tx_mbufs[] de xac minh tuyet doi.
 // - fast != 0 (NETAUDIT_FAST): doc nhanh O(1) chi so phan mem & bo dem,
 //   giu khoa e1000_lock cuc ngan cho polling 300ms cua Live Dashboard.
-void
-e1000_audit(struct net_audit *a, int fast)
+void e1000_audit(struct net_audit *a, int fast)
 {
   acquire(&e1000_lock);
   if (fast) {
@@ -248,8 +243,7 @@ e1000_audit(struct net_audit *a, int fast)
 }
 
 // truyen goi qua dma tx ring
-int
-e1000_transmit(struct mbuf *m)
+int e1000_transmit(struct mbuf *m)
 {
   acquire(&e1000_lock);
 
@@ -279,7 +273,7 @@ e1000_transmit(struct mbuf *m)
     release(&e1000_lock);
     mbuffree(m);
     if (is_pow2(nfull))
-      printk("[e1000] WARN tx ring full, drop (total=%d)\n", nfull);
+      printk("[e1000] tx full drop=%d\n", nfull);
     return -1;
   }
 
@@ -312,8 +306,7 @@ e1000_transmit(struct mbuf *m)
 }
 
 // quet rx ring khi co ngat nhan goi
-void
-e1000_recv(void)
+void e1000_recv(void)
 {
   int batch = 0;
 
@@ -361,7 +354,7 @@ e1000_recv(void)
       __sync_synchronize();
       regs[E1000_RDT / 4] = next;
       if (is_pow2(ndrop))
-        printk("[e1000] WARN rx drop: no mbuf (total=%d)\n", ndrop);
+        printk("[e1000] rx nombuf=%d\n", ndrop);
       continue;
     }
 
@@ -380,8 +373,7 @@ e1000_recv(void)
 }
 
 // xu ly ngat card e1000
-void
-e1000_intr(void)
+void e1000_intr(void)
 {
   // doc icr se xoa cac bit nguyen nhan; doc lai vai vong de khong bo sot su kien
   // den trong luc dang xu ly (vd. goi moi den khi dang chay eth_input)
@@ -393,7 +385,7 @@ e1000_intr(void)
     if (icr & E1000_ICR_RXO) {
       uint nover = ++e1000_stats.rx_overrun;
       if (is_pow2(nover))
-        printk("[e1000] WARN rx overrun (total=%d)\n", nover);
+        printk("[e1000] rx overrun=%d\n", nover);
     }
 
     if (icr & (E1000_ICR_TXQE | E1000_ICR_TXDW)) {

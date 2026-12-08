@@ -19,8 +19,7 @@ static struct {
   struct socket *free_list;
 } sock_table;
 
-void
-sock_init(void)
+void sock_init(void)
 {
   initlock(&sock_table.lock, "sock_table");
   acquire(&sock_table.lock);
@@ -35,8 +34,7 @@ sock_init(void)
 }
 
 // lay socket trong tu bang
-struct socket *
-sock_alloc(void)
+struct socket *sock_alloc(void)
 {
   struct socket *s = 0;
 
@@ -66,8 +64,7 @@ sock_alloc(void)
 }
 
 // cap phat socket struct cho pcb moi tao khi accept
-struct socket *
-sock_alloc_for_pcb(struct tcp_pcb *pcb)
+struct socket *sock_alloc_for_pcb(struct tcp_pcb *pcb)
 {
   struct socket *s = 0;
 
@@ -97,8 +94,7 @@ sock_alloc_for_pcb(struct tcp_pcb *pcb)
 }
 
 // set co eof vao rx_buf khi remote gui fin
-void
-sock_push_eof(struct socket *s)
+void sock_push_eof(struct socket *s)
 {
   if (!s)
     return;
@@ -109,8 +105,7 @@ sock_push_eof(struct socket *s)
 }
 
 // dong socket va giai phong pcb/socket struct
-void
-sock_close(struct socket *s)
+void sock_close(struct socket *s)
 {
   if (!s)
     return;
@@ -205,8 +200,7 @@ sock_close(struct socket *s)
 }
 
 // read du lieu tu socket vao user space
-int
-sock_read(struct socket *s, uint64 addr, int n)
+int sock_read(struct socket *s, uint64 addr, int n)
 {
   char kbuf[256];
   int total_read = 0;
@@ -252,8 +246,7 @@ sock_read(struct socket *s, uint64 addr, int n)
 }
 
 // ghi du lieu tu user space xuong socket
-int
-sock_write(struct socket *s, uint64 addr, int n)
+int sock_write(struct socket *s, uint64 addr, int n)
 {
   int total_written = 0;
 
@@ -333,8 +326,7 @@ sock_write(struct socket *s, uint64 addr, int n)
 }
 
 // bind dia chi ip va port vao socket
-int
-sock_bind(struct socket *s, uint32 ip, uint16 port)
+int sock_bind(struct socket *s, uint32 ip, uint16 port)
 {
   acquire(&s->lock);
   if (s->pcb) {
@@ -346,8 +338,7 @@ sock_bind(struct socket *s, uint32 ip, uint16 port)
 }
 
 // chuyen socket sang trang thai listen
-int
-sock_listen(struct socket *s, int backlog)
+int sock_listen(struct socket *s, int backlog)
 {
   acquire(&s->lock);
   if (s->pcb) {
@@ -368,8 +359,7 @@ sock_listen(struct socket *s, int backlog)
 }
 
 // lay ket noi tu hang doi backlog (FIFO)
-struct socket *
-sock_accept(struct socket *s)
+struct socket *sock_accept(struct socket *s)
 {
   struct socket *newsock = 0;
 
@@ -399,8 +389,7 @@ sock_accept(struct socket *s)
 }
 
 // chu dong connect toi remote host
-int
-sock_connect(struct socket *s, uint32 ip, uint16 port)
+int sock_connect(struct socket *s, uint32 ip, uint16 port)
 {
   acquire(&s->lock);
   if (s->pcb) {

@@ -5,14 +5,12 @@
 #include "spinlock.h"
 
 // macro byte order network <-> host
-static inline uint16
-bswap16(uint16 x)
+static inline uint16 bswap16(uint16 x)
 {
   return ((x & 0x00ff) << 8) | ((x & 0xff00) >> 8);
 }
 
-static inline uint32
-bswap32(uint32 x)
+static inline uint32 bswap32(uint32 x)
 {
   return ((x & 0x000000ff) << 24) | ((x & 0x0000ff00) << 8) |
          ((x & 0x00ff0000) >> 8) | ((x & 0xff000000) >> 24);
@@ -129,7 +127,7 @@ struct tcp_options {
 #define BBR_PROBE_BW  2
 #define BBR_PROBE_RTT 3
 
-// ma su kien telemetry TCP & kich thuoc ring buffer (tuan 7 - TV2)
+// ma su kien telemetry TCP & kich thuoc ring buffer
 #define TCP_EVENT_RING_SIZE 256
 #define TCP_FSM_NUM_STATES  11
 
@@ -155,7 +153,7 @@ struct mbuf {
   uint32       seq_end;        // metadata: sequence ket thuc cua segment
   int          retransmitted;  // karn: 1 neu segment da bi gui lai (khong dung de do rtt)
   uint32       send_tick;      // tick luc gui lan dau, dung do rtt
-  // tuan 5: dau thoi gian do phan giai us cho rtt va delivery rate (BBR)
+  // dau thoi gian do phan giai us cho rtt va delivery rate (BBR)
   uint64       send_us;          // thoi diem gui lan dau (us)
   uint64       tx_delivered;     // pcb->delivered luc gui segment nay
   uint64       tx_delivered_us;  // pcb->delivered_us luc gui segment nay
@@ -174,7 +172,7 @@ void         mbuftrim(struct mbuf *m, unsigned int len);
 void         mbufinit(void);
 int          mbuf_free_count(void);
 
-// kiem toan bo nho mang & telemetry - tuan 6, 7 (TV1)
+// kiem toan bo nho mang & telemetry
 struct net_audit;
 void         mbuf_audit(struct net_audit *a, int fast);
 void         e1000_audit(struct net_audit *a, int fast);
@@ -260,14 +258,14 @@ struct tcp_pcb {
   int conn_err;   // loi ket noi (ECONNRESET) khi circuit breaker kich hoat
   uint32 rto_deadline;
 
-  // kiem soat tac nghen (RFC 5681 - TCP Reno & Google BBR - tuan 5 TV2)
+  // kiem soat tac nghen (RFC 5681 - TCP Reno & Google BBR)
   int    cc_algo;             // CC_RENO (0) hoac CC_BBR (1)
   uint32 cwnd;                // Congestion window (bytes)
   uint32 ssthresh;            // Slow start threshold (bytes)
   uint32 dupack_cnt;          // Dem duplicate ACKs
   uint32 recover;             // Sequence number danh dau ket thuc Fast Recovery
 
-  // may trang thai Google BBR (tuan 5 TV2)
+  // may trang thai Google BBR
   int    bbr_state;           // BBR_STARTUP, BBR_DRAIN, BBR_PROBE_BW, BBR_PROBE_RTT
   uint32 bbr_max_bw;          // uoc luong bang thong cuc dai (bytes/s)
   uint32 bbr_bdp;             // Bandwidth-Delay Product = max_bw * min_rtt (bytes)
@@ -280,7 +278,7 @@ struct tcp_pcb {
   uint32 bbr_bw_plateau_cnt;  // dem so round max_bw khong tang > 25% (STARTUP)
   uint32 bbr_prev_max_bw;     // max_bw tai round truoc
 
-  // do thoi gian do phan giai us (tuan 5 - TV1, ha tang cho Google BBR)
+  // do thoi gian do phan giai us (ha tang cho Google BBR)
   uint32 latest_rtt_us;     // mau rtt gan nhat (us, theo quy tac karn)
   uint32 min_rtt_us;        // rtt nho nhat trong cua so truot 10 giay
   uint64 min_rtt_stamp_us;  // thoi diem ghi nhan min_rtt_us
@@ -321,11 +319,11 @@ struct tcp_stat {
   uint32 rcv_wnd;
   uint32 dupack_cnt;
   int    backoff;
-  // tuan 5: thong so thoi gian do phan giai us
+  // thong so thoi gian do phan giai us
   uint32 rtt_us;         // mau rtt gan nhat (us)
   uint32 min_rtt_us;     // min rtt cua so truot 10s (us)
   uint32 delivery_rate;  // bytes/s
-  // tuan 5: thong so BBR & Congestion Control (TV2)
+  // thong so BBR & Congestion Control
   int    cc_algo;        // 0: Reno, 1: BBR
   int    bbr_state;      // 0: STARTUP, 1: DRAIN, 2: PROBE_BW, 3: PROBE_RTT
   uint32 max_bw;         // BBR max bandwidth (bytes/s)
@@ -333,7 +331,7 @@ struct tcp_stat {
 };
 #endif
 
-// tuan 6 (TV1): bien ban kiem toan bo nho mang (zero memory leak).
+// bien ban kiem toan bo nho mang (zero memory leak).
 // moi mbuf trong pool phai nam o DUNG MOT trong cac noi sau:
 //   free_list | rx ring e1000 | tx ring e1000 | arp pending_queue |
 //   tcp retransmit_q | tcp ooo_queue
@@ -376,7 +374,7 @@ struct net_audit {
   // tong hop
   int    accounted;         // free + rx + tx + arp + rtx + ooo
   int    leaked;            // mbuf_total - accounted
-  // tuan 7 (TV1): telemetry thoi gian thuc L2/L3 & watermark cho Live Dashboard
+  // telemetry thoi gian thuc L2/L3 & watermark
   uint64 ts_us;             // moc thoi gian microsecond (hwclock_now_us) luc chup
   uint64 tx_bytes;          // tong byte da truyen xuong card e1000
   uint64 rx_bytes;          // tong byte da nhan tu card e1000
@@ -391,7 +389,7 @@ struct net_audit {
 #define NETAUDIT_FLUSH_ARP 0x1 // xoa sach bang arp truoc khi kiem toan
 #define NETAUDIT_FAST      0x2 // doc nhanh O(1) khong quet mang 512 mbuf (polling 300ms)
 
-// tuan 7 (TV2): ring buffer su kien cwnd & phan bo 11 trang thai TCP FSM
+// ring buffer su kien cwnd & phan bo 11 trang thai TCP FSM
 #ifndef _STRUCT_TCP_EVENT_
 #define _STRUCT_TCP_EVENT_
 struct tcp_event {
@@ -481,7 +479,7 @@ void tcp_send_rst(uint32 local_ip, uint16 local_port, uint32 remote_ip,
 void tcp_timer_tick(void);
 void tcp_timer_process(void);
 
-// do thoi gian us, min rtt 10s va delivery rate (kernel/tcp_timer.c, tuan 5)
+// do thoi gian us, min rtt 10s va delivery rate (kernel/tcp_timer.c)
 #define TCP_MIN_RTT_WIN_US 10000000ULL // cua so truot min_rtt: 10 giay
 
 // mau do lay tu segment moi nhat duoc ack (chua tung gui lai - quy tac karn)

@@ -8,15 +8,13 @@
 
 uint32 local_ip = MAKE_IP_ADDR(10, 0, 2, 15); // ip mac dinh trong qemu
 
-void
-ip_init(uint32 host_ip)
+void ip_init(uint32 host_ip)
 {
   local_ip = host_ip;
 }
 
 // xu ly goi ipv4 tu ethernet len
-void
-ip_input(struct mbuf *m)
+void ip_input(struct mbuf *m)
 {
   struct ip *iphdr;
 
@@ -65,8 +63,7 @@ ip_input(struct mbuf *m)
 }
 
 // dong goi ipv4 header va day xuong ethernet
-int
-ip_output(struct mbuf *m, uint32 dst_ip, uint8 proto)
+int ip_output(struct mbuf *m, uint32 dst_ip, uint8 proto)
 {
   struct ip *iphdr;
   static uint16 ip_id = 1;

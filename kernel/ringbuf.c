@@ -8,8 +8,7 @@
 #include "net.h"
 
 // khoi tao ring buffer voi spinlock
-void
-ringbuf_init(struct ringbuf *rb)
+void ringbuf_init(struct ringbuf *rb)
 {
   initlock(&rb->lock, "ringbuf");
   acquire(&rb->lock);
@@ -21,8 +20,7 @@ ringbuf_init(struct ringbuf *rb)
 }
 
 // so byte hien co san trong buffer
-int
-ringbuf_avail(struct ringbuf *rb)
+int ringbuf_avail(struct ringbuf *rb)
 {
   acquire(&rb->lock);
   int count = rb->count;
@@ -31,8 +29,7 @@ ringbuf_avail(struct ringbuf *rb)
 }
 
 // so byte con trong de ghi
-int
-ringbuf_free_space(struct ringbuf *rb)
+int ringbuf_free_space(struct ringbuf *rb)
 {
   acquire(&rb->lock);
   int free_bytes = RINGBUF_SIZE - rb->count;
@@ -41,8 +38,7 @@ ringbuf_free_space(struct ringbuf *rb)
 }
 
 // ghi vao ring buffer voi memmove toi uu, an toan spinlock
-int
-ringbuf_write(struct ringbuf *rb, const char *data, int len)
+int ringbuf_write(struct ringbuf *rb, const char *data, int len)
 {
   if (!rb || !data || len <= 0)
     return 0;
@@ -88,8 +84,7 @@ ringbuf_write(struct ringbuf *rb, const char *data, int len)
 }
 
 // doc du lieu tu ring buffer, ho tro sleep/wakeup va toi uu memmove
-int
-ringbuf_read(struct ringbuf *rb, char *data, int len)
+int ringbuf_read(struct ringbuf *rb, char *data, int len)
 {
   if (!rb || !data || len <= 0)
     return 0;

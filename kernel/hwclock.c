@@ -1,4 +1,4 @@
-// dong ho phan cung do phan giai micro giay (tuan 5 - TV1)
+// dong ho phan cung do phan giai micro giay
 //
 // cung cap 2 nguon thoi gian cho tang mang va cac benchmark:
 //   1. csr "time"  (CLINT mtime, 10 MHz co dinh tren QEMU virt): dung lam
@@ -23,8 +23,7 @@ static uint64 boot_us;       // thoi diem hwclock_init() (us)
 
 // hieu chuan cycle theo time. goi 1 lan tren hart 0 luc boot, truoc khi
 // bat ngat (khong bi timer interrupt cat ngang vong do).
-void
-hwclock_init(void)
+void hwclock_init(void)
 {
   uint64 t0, t1, c0, c1;
   uint64 span = HWCLOCK_CAL_US * TIMEBASE_PER_US;
@@ -59,44 +58,38 @@ hwclock_init(void)
 }
 
 // thoi gian thuc hien tai (us) tinh tu luc reset may
-uint64
-hwclock_now_us(void)
+uint64 hwclock_now_us(void)
 {
   return r_time_us();
 }
 
 // so us da troi qua tu luc hwclock_init()
-uint64
-hwclock_uptime_us(void)
+uint64 hwclock_uptime_us(void)
 {
   return r_time_us() - boot_us;
 }
 
 // so chu ky cpu hien tai (rdcycle)
-uint64
-hwclock_cycles(void)
+uint64 hwclock_cycles(void)
 {
   return r_cycle();
 }
 
 // doi so chu ky cpu sang micro giay theo ty le da hieu chuan
-uint64
-hwclock_cycles_to_us(uint64 cycles)
+uint64 hwclock_cycles_to_us(uint64 cycles)
 {
   // cycles * 1000 chi tran khi cycles > 1.8e16 (~ vai ngay o 100 GHz) -> an toan
   return (cycles * HWCLOCK_FP) / cyc_per_us_fp;
 }
 
 // doi micro giay sang so chu ky cpu tuong ung
-uint64
-hwclock_us_to_cycles(uint64 us)
+uint64 hwclock_us_to_cycles(uint64 us)
 {
   return (us * cyc_per_us_fp) / HWCLOCK_FP;
 }
 
 // ty le cycle/us da hieu chuan (fixed-point x1000)
-uint64
-hwclock_cycles_per_us_x1000(void)
+uint64 hwclock_cycles_per_us_x1000(void)
 {
   return cyc_per_us_fp;
 }

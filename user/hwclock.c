@@ -1,5 +1,5 @@
 // hwclock: kiem chung bo dem phan cung risc-v va dong ho do phan giai us
-// (tuan 5 - TV1, ha tang thoi gian cho Google BBR va benchmark sendfile)
+// (ha tang thoi gian cho Google BBR va benchmark sendfile)
 //
 // cach dung:
 //   hwclock            thong tin timebase, hieu chuan cycle/us, do phan giai,
@@ -17,15 +17,13 @@ static char bench_src[BENCH_CHUNK];
 static char bench_dst[BENCH_CHUNK];
 
 // in so fixed-point x1000 dang a.bcd
-static void
-print_fp3(uint64 v)
+static void print_fp3(uint64 v)
 {
   uint64 frac = v % 1000;
   printf("%lu.%lu%lu%lu", v / 1000, frac / 100, (frac / 10) % 10, frac % 10);
 }
 
-static void
-show_info(void)
+static void show_info(void)
 {
   printf("== hwclock: bo dem phan cung RISC-V ==\n");
   printf("timebase      : %lu Hz (%lu tick = 1 us, 1 tick = 100 ns)\n",
@@ -36,8 +34,7 @@ show_info(void)
 }
 
 // hieu chuan cycle theo time trong 1 giay (pause 10 tick xv6)
-static uint64
-calibrate(void)
+static uint64 calibrate(void)
 {
   int k0 = uptime();
   uint64 t0 = rdtime();
@@ -63,8 +60,7 @@ calibrate(void)
 }
 
 // do phan giai: hieu nho nhat khac 0 giua 2 lan doc lien tiep
-static void
-resolution(void)
+static void resolution(void)
 {
   uint64 min_t = ~0UL, min_c = ~0UL;
   for (int i = 0; i < 2000; i++) {
@@ -81,8 +77,7 @@ resolution(void)
 }
 
 // kiem tra time/cycle khong bao gio lui (ke ca khi process doi hart)
-static void
-monotonic(void)
+static void monotonic(void)
 {
   int bad_t = 0, bad_c = 0;
   uint64 pt = rdtime(), pc = rdcycle();
@@ -103,9 +98,8 @@ monotonic(void)
   printf("cycle lui: %d lan -> %s\n", bad_c, bad_c ? "FAIL" : "OK");
 }
 
-// do chi phi cpu cua memmove 1 MB (giong cach TV3 do sys_sendfile)
-static void
-bench(uint64 fp)
+// do chi phi cpu cua memmove 1 MB (tuong duong cach do sys_sendfile)
+static void bench(uint64 fp)
 {
   for (int i = 0; i < BENCH_CHUNK; i++)
     bench_src[i] = (char)i;
@@ -133,8 +127,7 @@ static const char *st_names[] = {
 };
 
 // in thong so do thoi gian us cua cac ket noi tcp
-static void
-show_rtt(int rounds)
+static void show_rtt(int rounds)
 {
   static struct tcp_stat st[32];
   for (int r = 0; r < rounds; r++) {
@@ -160,8 +153,7 @@ show_rtt(int rounds)
   }
 }
 
-int
-main(int argc, char *argv[])
+int main(int argc, char *argv[])
 {
   if (argc > 1 && strcmp(argv[1], "rtt") == 0) {
     int rounds = argc > 2 ? atoi(argv[2]) : 1;
